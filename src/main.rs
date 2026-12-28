@@ -223,7 +223,18 @@ impl Shell {
             return Err("pipes and redirection currently require external commands".into());
         }
         match args[0].as_str() {
-            "exit" => return Ok(false),
+            "exit" => {
+                if args.len() > 2 {
+                    return Err("exit accepts one status code".into());
+                }
+                if let Some(code) = args.get(1) {
+                    self.last_status = code
+                        .parse::<u8>()
+                        .map_err(|_| "exit status must be 0 through 255")?
+                        as i32;
+                }
+                return Ok(false);
+            }
             "cd" => {
                 if args.len() > 2 {
                     return Err("cd accepts one path".into());
@@ -389,6 +400,10 @@ fn main() -> ExitCode {
         for candidate in completion::candidates(args.get(2).map(String::as_str).unwrap_or("")) {
             println!("{candidate}");
         }
+        return ExitCode::SUCCESS;
+    }
+    if args.get(1).map(String::as_str) == Some("--help") {
+        println!("helloShell {} · Hello my Shell\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config | --version\nRun hellosh without arguments for the interactive shell.", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     if args.get(1).map(String::as_str) == Some("--check-config") {
@@ -622,5 +637,13 @@ mod tests {
             words("print *.hsh", &HashMap::new()).unwrap(),
             ["print", "*.hsh"]
         );
+    }
+
+    #[test]
+    fn exit_accepts_explicit_status() {
+        let mut shell = Shell::default();
+        assert!(!shell.execute("exit 7").unwrap());
+        assert_eq!(shell.last_status, 7);
+        assert!(shell.execute("exit 256").is_err());
     }
 }

@@ -1,6 +1,16 @@
 # helloShell
 
-**Hello my Shell** is an experimental shell with familiar commands and a small scripting language. The executable is `hellosh`.
+**Hello my Shell** is an experimental shell with familiar commands and a small scripting language. The executable is `hellosh`; `hsh` is an installed symlink.
+
+## Install
+
+```sh
+sh scripts/install.sh
+```
+
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. This is the [v0.1.0 alpha milestone](docs/milestone-v0.1.0.md), verified locally on Linux.
+
+For a build without installation:
 
 ```sh
 cargo run -- -c 'print "Hello my Shell"'
