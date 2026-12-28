@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const BUILTINS: &[&str] = &[
     "cd", "print", "let", "export", "alias", "unalias", "try", "capture", "history", "jobs",
     "wait", "help", "exit", "run", "complete", "pwd", "mkdir", "touch", "cp", "mv", "rm", "which",
-    "clear", "cat", "ls",
+    "clear", "cat", "ls", "banner", "commands", "tree", "browse", "find",
 ];
 
 struct Context {

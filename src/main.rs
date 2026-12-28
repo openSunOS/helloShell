@@ -434,6 +434,27 @@ impl Shell {
                 show_tree(std::path::Path::new(root), "", 0)?;
                 self.last_status = 0;
             }
+            "find" => {
+                if !(2..=3).contains(&args.len()) {
+                    return Err("usage: find pattern [path]".into());
+                }
+                let root = args.get(2).map(String::as_str).unwrap_or(".");
+                let mut matches = Vec::new();
+                find_paths(
+                    std::path::Path::new(root),
+                    &args[1].to_lowercase(),
+                    0,
+                    &mut matches,
+                )?;
+                if matches.is_empty() {
+                    self.last_status = 1;
+                } else {
+                    for path in matches {
+                        println!("{}", path.display());
+                    }
+                    self.last_status = 0;
+                }
+            }
             "browse" => {
                 let start = args.get(1).map(String::as_str).unwrap_or(".");
                 match browser::browse(std::path::Path::new(start))
@@ -591,6 +612,35 @@ fn show_tree(path: &std::path::Path, prefix: &str, depth: usize) -> Result<(), S
     }
     if entries.len() > 200 {
         println!("{prefix}└── … ({} more entries)", entries.len() - 200);
+    }
+    Ok(())
+}
+
+fn find_paths(
+    root: &std::path::Path,
+    needle: &str,
+    depth: usize,
+    found: &mut Vec<std::path::PathBuf>,
+) -> Result<(), String> {
+    if depth > 16 || found.len() >= 5000 {
+        return Ok(());
+    }
+    let entries = fs::read_dir(root).map_err(|e| format!("find: {}: {e}", root.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name.to_lowercase().contains(needle))
+        {
+            found.push(path.clone());
+        }
+        if path.is_dir() {
+            find_paths(&path, needle, depth + 1, found)?;
+        }
+        if found.len() >= 5000 {
+            break;
+        }
     }
     Ok(())
 }
