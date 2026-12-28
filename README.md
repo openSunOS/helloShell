@@ -7,7 +7,7 @@ cargo run -- -c 'print "Hello my Shell"'
 cargo run -- example.hsh
 ```
 
-Current `.hsh` support includes one command per line, quoted arguments, `$name` or `${name}` variables, `let name = value`, `export NAME = value`, `run command args`, `cd`, `print`, `exit`, `if`/`else`, `for`, and `fn`. External commands receive arguments directly. Expanded variables are never reparsed as commands, split into extra arguments, or expanded as globs. Scripts stop on command errors or nonzero exit codes.
+Current `.hsh` support includes one command per line, quoted arguments, `$name` or `${name}` variables, `let name = value`, `export NAME = value`, `run command args`, `try command args`, `capture name = command args`, `alias`, `cd`, `print`, `exit`, `if`/`else`, `for`, and `fn`. External commands receive arguments directly. Expanded variables are never reparsed as commands, split into extra arguments, or expanded as globs. Scripts stop on command errors or nonzero exit codes unless the command uses `try`.
 
 ```hsh
 let project = helloShell
@@ -22,11 +22,27 @@ fn greet(name) {
 }
 greet "my shell"
 run printf 'hello' | wc -c > count.txt
+try false
+if $status != 0 {
+    print "The optional step failed with code $status"
+}
+capture message = printf 'Hello from a command'
+print $message
 ```
 
 Block closing braces must be on their own line. `else {` must follow the closing brace on the next line. Conditions support a nonempty value, `==`, or `!=`. Loops iterate over whitespace-separated values; quoted values stay together. Function arguments are local to each call.
 
 External commands support `|`, `<`, `>`, and `>>`. Built-ins and functions do not yet support pipes or redirection. Operators inside quotes or variables stay literal. There is no `eval`, command substitution, or semicolon command separator.
+
+`capture` accepts an external command or pipeline and stores its stdout as one variable value. It strips trailing newlines and sets `$status`. Captured output is limited to 1 MiB and must be UTF-8. Use `try capture name = command` when failure is expected.
+
+An alias stores an executable and its arguments as values. It can be used at any stage of a pipeline, but its definition cannot contain pipeline or redirection operators. An alias cannot replace a built-in or function.
+
+```hsh
+alias ll = ls -la
+ll .
+unalias ll
+```
 
 ## Interactive appearance
 
@@ -50,13 +66,13 @@ Interactive navigation accepts a directory path by itself, including `..` and `~
 
 Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix.
 
-The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Argument-specific providers are still pending.
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are suggested for Git, ZFS, SMF, systemd, package managers, and network tools. Dynamic OS-specific argument providers are still pending.
 
 The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline paste is blocked so it cannot silently run several commands. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 
-Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, and define functions. Full POSIX shell startup syntax and aliases are not implemented yet.
+Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, define functions, and define aliases. Full POSIX shell startup syntax is not implemented yet.
 
-This is still an early implementation, not yet a general-purpose login shell. Job control, aliases, full TOML support, and command-specific OS providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
+This is still an early implementation, not yet a general-purpose login shell. Job control, full TOML support, and dynamic command-specific completion providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
 
 ## Language direction
 

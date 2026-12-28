@@ -14,6 +14,7 @@ mod process;
 #[derive(Default)]
 struct Shell {
     vars: HashMap<String, String>,
+    aliases: HashMap<String, Vec<String>>,
     history: history::History,
     auto_cd: bool,
     previous_dir: Option<std::path::PathBuf>,
@@ -213,7 +214,7 @@ impl Shell {
                     {
                         return Ok(false);
                     }
-                    if self.last_status != 0 {
+                    if self.last_status != 0 && !line.trim_start().starts_with("try ") {
                         return Err(format!(
                             "line {number}: command exited with {}",
                             self.last_status
@@ -261,7 +262,63 @@ impl Shell {
         if line.is_empty() || line.starts_with('#') {
             return Ok(true);
         }
-        let line = line.strip_prefix("run ").unwrap_or(line);
+        let try_command = line.starts_with("try ");
+        let line = line
+            .strip_prefix("run ")
+            .or_else(|| line.strip_prefix("try "))
+            .unwrap_or(line);
+        if let Some(rest) = line.strip_prefix("capture ") {
+            let (name, command) = rest
+                .split_once('=')
+                .ok_or("expected: capture name = command args")?;
+            let name = name.trim();
+            if !valid_name(name) {
+                return Err("invalid capture variable name".into());
+            }
+            let (status, output) = process::capture(command.trim(), &self.vars, &self.aliases)?;
+            self.vars.insert(name.into(), output);
+            self.vars.insert("status".into(), status.to_string());
+            self.last_status = status;
+            return Ok(true);
+        }
+        if let Some(rest) = line.strip_prefix("alias ") {
+            let (name, expansion) = rest
+                .split_once('=')
+                .ok_or("expected: alias name = command args")?;
+            let name = name.trim();
+            if !valid_name(name) {
+                return Err("invalid alias name".into());
+            }
+            if matches!(
+                name,
+                "exit"
+                    | "cd"
+                    | "print"
+                    | "help"
+                    | "history"
+                    | "complete"
+                    | "unalias"
+                    | "alias"
+                    | "let"
+                    | "export"
+                    | "run"
+                    | "try"
+                    | "capture"
+            ) || self.functions.contains_key(name)
+            {
+                return Err("alias name conflicts with a built-in or function".into());
+            }
+            if process::has_operator(expansion.trim(), &self.vars)? {
+                return Err("aliases cannot contain pipes or redirection".into());
+            }
+            let args = words(expansion.trim(), &self.vars)?;
+            if args.is_empty() {
+                return Err("alias needs a command".into());
+            }
+            self.aliases.insert(name.into(), args);
+            self.last_status = 0;
+            return Ok(true);
+        }
         if let Some(rest) = line
             .strip_prefix("let ")
             .or_else(|| line.strip_prefix("export "))
@@ -316,7 +373,7 @@ impl Shell {
         }
         if matches!(
             args[0].as_str(),
-            "exit" | "cd" | "print" | "help" | "history" | "complete"
+            "exit" | "cd" | "print" | "help" | "history" | "complete" | "unalias"
         ) && process::has_operator(line, &self.vars)?
         {
             return Err("pipes and redirection currently require external commands".into());
@@ -354,13 +411,24 @@ impl Shell {
                 }
                 self.last_status = 0;
             }
+            "unalias" => {
+                if args.len() != 2 {
+                    return Err("expected: unalias name".into());
+                }
+                self.aliases.remove(&args[1]);
+                self.last_status = 0;
+            }
             "help" => {
-                println!("helloShell 0.1\nCommands: cd, print, let, export, run, history, complete, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
+                println!("helloShell 0.1\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
                 self.last_status = 0;
             }
             _ => {
-                self.last_status = process::run(line, &self.vars)?;
+                self.last_status = process::run(line, &self.vars, &self.aliases)?;
             }
+        }
+        if try_command {
+            self.vars
+                .insert("status".into(), self.last_status.to_string());
         }
         Ok(true)
     }
@@ -586,5 +654,36 @@ mod tests {
             .unwrap();
         assert!(!shell.vars.contains_key("value"));
         assert!(!shell.vars.contains_key("result"));
+    }
+
+    #[test]
+    fn try_keeps_failure_available_to_script() {
+        let script = "try false\nif $status == 1 {\nlet result = handled\n}\n";
+        let mut shell = Shell::default();
+        shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap();
+        assert_eq!(shell.vars.get("result").unwrap(), "handled");
+    }
+
+    #[test]
+    fn aliases_are_structured_arguments() {
+        let mut shell = Shell::default();
+        shell.execute("alias show = printf 'hello | cat'").unwrap();
+        assert_eq!(shell.aliases["show"], ["printf", "hello | cat"]);
+        assert!(shell.execute("alias print = printf bad").is_err());
+    }
+
+    #[test]
+    fn captured_output_stays_one_variable_value() {
+        let mut shell = Shell::default();
+        shell
+            .execute("capture message = printf 'hello | cat'")
+            .unwrap();
+        assert_eq!(shell.vars.get("message").unwrap(), "hello | cat");
+        assert_eq!(
+            words("print $message", &shell.vars).unwrap(),
+            ["print", "hello | cat"]
+        );
     }
 }

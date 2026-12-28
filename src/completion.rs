@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const BUILTINS: &[&str] = &[
-    "cd", "print", "let", "export", "history", "help", "exit", "run", "complete",
+    "cd", "print", "let", "export", "alias", "unalias", "try", "capture", "history", "help",
+    "exit", "run", "complete",
 ];
 
 pub fn candidates(line: &str) -> Vec<String> {
@@ -44,6 +45,19 @@ pub fn candidates(line: &str) -> Vec<String> {
                             found.insert(name);
                         }
                     }
+                }
+            }
+        }
+    }
+    if !command_position && !prefix.contains('/') {
+        let command = parts
+            .iter()
+            .copied()
+            .find(|part| !matches!(*part, "sudo" | "doas" | "pfexec" | "run" | "try"));
+        if let Some(command) = command {
+            for option in subcommands(command) {
+                if option.starts_with(prefix) {
+                    found.insert((*option).into());
                 }
             }
         }
@@ -130,6 +144,38 @@ fn os_commands() -> &'static [&'static str] {
     }
 }
 
+fn subcommands(command: &str) -> &'static [&'static str] {
+    match command {
+        "git" => &[
+            "status", "add", "commit", "push", "pull", "fetch", "switch", "branch", "log", "diff",
+            "restore",
+        ],
+        "zfs" => &[
+            "list", "get", "set", "create", "destroy", "snapshot", "send", "receive",
+        ],
+        "zpool" => &["list", "status", "create", "import", "export", "scrub"],
+        "svcadm" => &["enable", "disable", "restart", "refresh", "clear"],
+        "systemctl" => &[
+            "status",
+            "start",
+            "stop",
+            "restart",
+            "enable",
+            "disable",
+            "list-units",
+        ],
+        "journalctl" => &["--boot", "--follow", "--unit", "--since", "--priority"],
+        "apt" | "pkg" => &["install", "remove", "update", "search", "list", "upgrade"],
+        "pacman" => &["-S", "-R", "-Q", "-Syu"],
+        "dnf" | "zypper" => &["install", "remove", "update", "search", "info"],
+        "service" => &["start", "stop", "restart", "status"],
+        "ip" => &["address", "link", "route", "neighbor"],
+        "dladm" => &["show-link", "show-phys", "create-vnic", "delete-vnic"],
+        "ipadm" => &["show-addr", "show-if", "create-addr", "delete-addr"],
+        _ => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +189,11 @@ mod tests {
     #[test]
     fn arguments_do_not_suggest_builtins() {
         assert!(!candidates("echo pri").contains(&"print".into()));
+    }
+
+    #[test]
+    fn os_command_subcommands_are_suggested() {
+        assert!(candidates("systemctl sta").contains(&"status".into()));
+        assert!(candidates("sudo zfs sna").contains(&"snapshot".into()));
     }
 }

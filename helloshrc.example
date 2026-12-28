@@ -1,5 +1,6 @@
 # Copy to ~/.helloshrc to load on interactive startup.
 export EDITOR = vi
+alias ll = ls -la
 fn hello(name) {
     print "Hello, $name"
 }

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::process::{Child, Command, Stdio};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -154,11 +155,27 @@ fn parse_pipeline(tokens: Vec<Token>) -> Result<Vec<Stage>, String> {
     Ok(stages)
 }
 
-pub fn run(line: &str, vars: &HashMap<String, String>) -> Result<i32, String> {
-    let stages = parse_pipeline(tokenize(line, vars)?)?;
+fn execute_pipeline(
+    line: &str,
+    vars: &HashMap<String, String>,
+    aliases: &HashMap<String, Vec<String>>,
+    capture: bool,
+) -> Result<(i32, Option<String>), String> {
+    let mut stages = parse_pipeline(tokenize(line, vars)?)?;
+    for stage in &mut stages {
+        if let Some(expansion) = aliases.get(&stage.args[0]) {
+            let mut args = expansion.clone();
+            args.extend(stage.args.drain(1..));
+            stage.args = args;
+        }
+    }
     let count = stages.len();
+    if capture && stages.last().is_some_and(|stage| stage.output.is_some()) {
+        return Err("capture cannot also redirect stdout".into());
+    }
     let mut children: Vec<Child> = Vec::new();
     let mut previous = None;
+    let mut reader: Option<std::thread::JoinHandle<Result<String, String>>> = None;
     for (index, stage) in stages.into_iter().enumerate() {
         let mut command = Command::new(&stage.args[0]);
         command.args(&stage.args[1..]);
@@ -186,13 +203,35 @@ pub fn run(line: &str, vars: &HashMap<String, String>) -> Result<i32, String> {
                 .open(&path)
                 .map_err(|e| format!("{path}: {e}"))?;
             command.stdout(Stdio::from(file));
-        } else if index + 1 < count {
+        } else if index + 1 < count || capture {
             command.stdout(Stdio::piped());
         }
         let mut child = command
             .spawn()
             .map_err(|e| format!("{}: {e}", stage.args[0]))?;
-        previous = child.stdout.take();
+        if index + 1 == count && capture {
+            let mut stdout = child.stdout.take().ok_or("capture stream unavailable")?;
+            reader = Some(std::thread::spawn(move || {
+                let mut output = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let count = stdout.read(&mut chunk).map_err(|e| e.to_string())?;
+                    if count == 0 {
+                        break;
+                    }
+                    if output.len() <= 1024 * 1024 {
+                        let keep = (1024 * 1024 + 1 - output.len()).min(count);
+                        output.extend_from_slice(&chunk[..keep]);
+                    }
+                }
+                if output.len() > 1024 * 1024 {
+                    return Err("captured output exceeds 1 MiB".into());
+                }
+                String::from_utf8(output).map_err(|_| "captured output is not UTF-8".into())
+            }));
+        } else {
+            previous = child.stdout.take();
+        }
         children.push(child);
     }
     let mut code = 0;
@@ -202,7 +241,32 @@ pub fn run(line: &str, vars: &HashMap<String, String>) -> Result<i32, String> {
             code = status.code().unwrap_or(128);
         }
     }
-    Ok(code)
+    let output = match reader {
+        Some(reader) => Some(reader.join().map_err(|_| "capture reader failed")??),
+        None => None,
+    };
+    Ok((code, output))
+}
+
+pub fn run(
+    line: &str,
+    vars: &HashMap<String, String>,
+    aliases: &HashMap<String, Vec<String>>,
+) -> Result<i32, String> {
+    execute_pipeline(line, vars, aliases, false).map(|(code, _)| code)
+}
+
+pub fn capture(
+    line: &str,
+    vars: &HashMap<String, String>,
+    aliases: &HashMap<String, Vec<String>>,
+) -> Result<(i32, String), String> {
+    execute_pipeline(line, vars, aliases, true).map(|(code, output)| {
+        (
+            code,
+            output.unwrap_or_default().trim_end_matches('\n').to_owned(),
+        )
+    })
 }
 
 pub fn has_operator(line: &str, vars: &HashMap<String, String>) -> Result<bool, String> {
@@ -249,8 +313,40 @@ mod tests {
     fn pipeline_and_redirection_work_together() {
         let path = std::env::temp_dir().join(format!("hellosh-pipe-{}", std::process::id()));
         let command = format!("printf hello | wc -c > '{}'", path.display());
-        assert_eq!(run(&command, &HashMap::new()).unwrap(), 0);
+        assert_eq!(run(&command, &HashMap::new(), &HashMap::new()).unwrap(), 0);
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "5");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn alias_expansion_cannot_create_operators() {
+        let aliases =
+            HashMap::from([("show".into(), vec!["printf".into(), "literal | cat".into()])]);
+        let path = std::env::temp_dir().join(format!("hellosh-alias-{}", std::process::id()));
+        let command = format!("show > '{}'", path.display());
+        assert_eq!(run(&command, &HashMap::new(), &aliases).unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "literal | cat");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn captures_pipeline_output() {
+        let (status, output) =
+            capture("printf hello | wc -c", &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(status, 0);
+        assert_eq!(output.trim(), "5");
+    }
+
+    #[test]
+    fn capture_rejects_oversized_output() {
+        let path = std::env::temp_dir().join(format!("hellosh-large-{}", std::process::id()));
+        std::fs::write(&path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        let result = capture(
+            &format!("cat '{}'", path.display()),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        std::fs::remove_file(path).unwrap();
+        assert!(result.unwrap_err().contains("exceeds 1 MiB"));
     }
 }
