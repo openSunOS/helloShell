@@ -10,6 +10,83 @@ struct Shell {
     last_status: i32,
 }
 
+#[derive(Debug)]
+enum Statement {
+    Command(usize, String),
+    If(usize, String, Vec<Statement>, Vec<Statement>),
+    For(usize, String, String, Vec<Statement>),
+}
+
+fn parse_block(
+    lines: &[(usize, String)],
+    cursor: &mut usize,
+    nested: bool,
+) -> Result<Vec<Statement>, String> {
+    let mut statements = Vec::new();
+    while *cursor < lines.len() {
+        let (number, raw) = &lines[*cursor];
+        let line = raw.trim();
+        *cursor += 1;
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "}" {
+            if nested {
+                return Ok(statements);
+            } else {
+                return Err(format!("line {number}: unexpected }}"));
+            }
+        }
+        if let Some(condition) = line.strip_prefix("if ").and_then(|s| s.strip_suffix('{')) {
+            let then_body = parse_block(lines, cursor, true)?;
+            let mut else_body = Vec::new();
+            if *cursor < lines.len() && lines[*cursor].1.trim() == "else {" {
+                *cursor += 1;
+                else_body = parse_block(lines, cursor, true)?;
+            }
+            statements.push(Statement::If(
+                *number,
+                condition.trim().into(),
+                then_body,
+                else_body,
+            ));
+        } else if let Some(header) = line.strip_prefix("for ").and_then(|s| s.strip_suffix('{')) {
+            let (name, values) = header
+                .trim()
+                .split_once(" in ")
+                .ok_or_else(|| format!("line {number}: expected: for name in values {{"))?;
+            if !valid_name(name.trim()) {
+                return Err(format!("line {number}: invalid loop variable"));
+            }
+            let body = parse_block(lines, cursor, true)?;
+            statements.push(Statement::For(
+                *number,
+                name.trim().into(),
+                values.trim().into(),
+                body,
+            ));
+        } else if line == "else {" {
+            return Err(format!("line {number}: else without if"));
+        } else {
+            statements.push(Statement::Command(*number, line.into()));
+        }
+    }
+    if nested {
+        Err("missing } at end of block".into())
+    } else {
+        Ok(statements)
+    }
+}
+
+fn parse_script(script: &str) -> Result<Vec<Statement>, String> {
+    let lines: Vec<_> = script
+        .lines()
+        .enumerate()
+        .map(|(i, s)| (i + 1, s.to_owned()))
+        .collect();
+    parse_block(&lines, &mut 0, false)
+}
+
 fn words(line: &str, vars: &HashMap<String, String>) -> Result<Vec<String>, String> {
     let mut result = Vec::new();
     let mut word = String::new();
@@ -82,6 +159,65 @@ fn words(line: &str, vars: &HashMap<String, String>) -> Result<Vec<String>, Stri
 }
 
 impl Shell {
+    fn condition(&self, expression: &str) -> Result<bool, String> {
+        let parts = words(expression, &self.vars)?;
+        match parts.as_slice() {
+            [value] => Ok(!value.is_empty() && value != "false"),
+            [left, operator, right] if operator == "==" => Ok(left == right),
+            [left, operator, right] if operator == "!=" => Ok(left != right),
+            _ => Err("expected: if value { or if left == right {".into()),
+        }
+    }
+
+    fn run_statements(&mut self, statements: &[Statement]) -> Result<bool, String> {
+        for statement in statements {
+            match statement {
+                Statement::Command(number, line) => {
+                    if !self
+                        .execute(line)
+                        .map_err(|e| format!("line {number}: {e}"))?
+                    {
+                        return Ok(false);
+                    }
+                    if self.last_status != 0 {
+                        return Err(format!(
+                            "line {number}: command exited with {}",
+                            self.last_status
+                        ));
+                    }
+                }
+                Statement::If(number, condition, then_body, else_body) => {
+                    let matches = self
+                        .condition(condition)
+                        .map_err(|e| format!("line {number}: {e}"))?;
+                    if !self.run_statements(if matches { then_body } else { else_body })? {
+                        return Ok(false);
+                    }
+                }
+                Statement::For(number, name, values, body) => {
+                    let items =
+                        words(values, &self.vars).map_err(|e| format!("line {number}: {e}"))?;
+                    let old = self.vars.get(name).cloned();
+                    for item in items {
+                        self.vars.insert(name.clone(), item);
+                        if !self.run_statements(body)? {
+                            return Ok(false);
+                        }
+                    }
+                    match old {
+                        Some(value) => {
+                            self.vars.insert(name.clone(), value);
+                        }
+                        None => {
+                            self.vars.remove(name);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn execute(&mut self, line: &str) -> Result<bool, String> {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -157,6 +293,16 @@ fn run_line(shell: &mut Shell, line: &str, number: usize) -> bool {
     }
 }
 
+fn run_script(shell: &mut Shell, script: &str) {
+    let result = parse_script(script).and_then(|statements| shell.run_statements(&statements));
+    if let Err(error) = result {
+        eprintln!("hellosh: {error}");
+        if shell.last_status == 0 {
+            shell.last_status = 1;
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut shell = Shell::default();
     let args: Vec<String> = env::args().collect();
@@ -171,13 +317,7 @@ fn main() -> ExitCode {
         }
     } else if let Some(path) = args.get(1) {
         match fs::read_to_string(path) {
-            Ok(script) => {
-                for (i, line) in script.lines().enumerate() {
-                    if !run_line(&mut shell, line, i + 1) {
-                        break;
-                    }
-                }
-            }
+            Ok(script) => run_script(&mut shell, &script),
             Err(error) => {
                 eprintln!("hellosh: {path}: {error}");
                 shell.last_status = 1;
@@ -211,11 +351,7 @@ fn main() -> ExitCode {
         if io::stdin().read_to_string(&mut script).is_err() {
             return ExitCode::FAILURE;
         }
-        for (i, line) in script.lines().enumerate() {
-            if !run_line(&mut shell, line, i + 1) {
-                break;
-            }
-        }
+        run_script(&mut shell, &script);
     }
     ExitCode::from(shell.last_status.clamp(0, 255) as u8)
 }
@@ -245,5 +381,41 @@ mod tests {
     fn malformed_input_is_rejected() {
         assert!(words("tool 'unfinished", &HashMap::new()).is_err());
         assert!(words("tool ${unfinished", &HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn nested_blocks_and_conditions() {
+        let script = "let project = helloShell\nif $project == helloShell {\nfor item in one two {\nlet result = $item\n}\n}\n";
+        let statements = parse_script(script).unwrap();
+        let mut shell = Shell::default();
+        shell.run_statements(&statements).unwrap();
+        assert_eq!(shell.vars.get("project").unwrap(), "helloShell");
+        assert!(!shell.vars.contains_key("item"));
+        assert_eq!(shell.vars.get("result").unwrap(), "two");
+    }
+
+    #[test]
+    fn missing_block_close_is_error() {
+        assert!(parse_script("if true {\nprint hi\n").is_err());
+    }
+
+    #[test]
+    fn else_branch_runs_when_condition_is_false() {
+        let script = "if one == two {\nlet result = wrong\n}\nelse {\nlet result = right\n}\n";
+        let mut shell = Shell::default();
+        shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap();
+        assert_eq!(shell.vars.get("result").unwrap(), "right");
+    }
+
+    #[test]
+    fn script_stops_after_failed_command() {
+        let script = "run false\nlet result = should_not_run\n";
+        let mut shell = Shell::default();
+        assert!(shell
+            .run_statements(&parse_script(script).unwrap())
+            .is_err());
+        assert!(!shell.vars.contains_key("result"));
     }
 }

@@ -1,4 +1,10 @@
 # Hello my Shell
 let project = helloShell
 print "Building $project"
+if $project == helloShell {
+    print "Project name matches"
+}
+for item in parser prompt scripts {
+    print "Next: $item"
+}
 run cargo --version
