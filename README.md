@@ -34,6 +34,8 @@ Block closing braces must be on their own line. `else {` must follow the closing
 
 External commands support `|`, `<`, `>`, and `>>`. Built-ins and functions do not yet support pipes or redirection. Operators inside quotes or variables stay literal. There is no `eval`, command substitution, or semicolon command separator.
 
+In an interactive session, append `&` to start an external command or pipeline in the background. `jobs` lists running and completed jobs, `wait 1` waits for job 1, and `wait` waits for all jobs. Background jobs receive no terminal input and run in a separate process group. Quoted `&` and `&` inside variables stay literal. Background jobs are not accepted in `.hsh` scripts yet; foreground switching and suspend/resume are not implemented.
+
 `capture` accepts an external command or pipeline and stores its stdout as one variable value. It strips trailing newlines and sets `$status`. Captured output is limited to 1 MiB and must be UTF-8. Use `try capture name = command` when failure is expected.
 
 An alias stores an executable and its arguments as values. It can be used at any stage of a pipeline, but its definition cannot contain pipeline or redirection operators. An alias cannot replace a built-in or function.
@@ -74,7 +76,7 @@ The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspa
 
 Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, define functions, and define aliases. Full POSIX shell startup syntax is not implemented yet.
 
-This is still an early implementation, not yet a general-purpose login shell. Job control and dynamic command-specific completion providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
+This is still an early implementation, not yet a general-purpose login shell. Full job control and dynamic command-specific completion providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
 
 ## Build checks
 

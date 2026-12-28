@@ -11,6 +11,7 @@ enum Token {
     Input,
     Output,
     Append,
+    Background,
 }
 
 fn tokenize(line: &str, vars: &HashMap<String, String>) -> Result<Vec<Token>, String> {
@@ -69,7 +70,7 @@ fn tokenize(line: &str, vars: &HashMap<String, String>) -> Result<Vec<Token>, St
                     active = false;
                 }
             }
-            '|' | '<' | '>' if quote.is_none() => {
+            '|' | '<' | '>' | '&' if quote.is_none() => {
                 if active {
                     tokens.push(Token::Word(std::mem::take(&mut word)));
                     active = false;
@@ -77,6 +78,7 @@ fn tokenize(line: &str, vars: &HashMap<String, String>) -> Result<Vec<Token>, St
                 tokens.push(match ch {
                     '|' => Token::Pipe,
                     '<' => Token::Input,
+                    '&' => Token::Background,
                     _ if chars.peek() == Some(&'>') => {
                         chars.next();
                         Token::Append
@@ -144,6 +146,9 @@ fn parse_pipeline(tokens: Vec<Token>) -> Result<Vec<Stage>, String> {
                     _ => unreachable!(),
                 }
             }
+            Token::Background => {
+                return Err("& is only allowed at the end of an interactive command".into())
+            }
         }
     }
     if stages.iter().any(|s| s.args.is_empty()) {
@@ -155,13 +160,19 @@ fn parse_pipeline(tokens: Vec<Token>) -> Result<Vec<Stage>, String> {
     Ok(stages)
 }
 
-fn execute_pipeline(
+fn prepared_stages(
     line: &str,
     vars: &HashMap<String, String>,
     aliases: &HashMap<String, Vec<String>>,
-    capture: bool,
-) -> Result<(i32, Option<String>), String> {
-    let mut stages = parse_pipeline(tokenize(line, vars)?)?;
+) -> Result<Vec<Stage>, String> {
+    prepared_stages_tokens(tokenize(line, vars)?, aliases)
+}
+
+fn prepared_stages_tokens(
+    tokens: Vec<Token>,
+    aliases: &HashMap<String, Vec<String>>,
+) -> Result<Vec<Stage>, String> {
+    let mut stages = parse_pipeline(tokens)?;
     for stage in &mut stages {
         if let Some(expansion) = aliases.get(&stage.args[0]) {
             let mut args = expansion.clone();
@@ -169,6 +180,125 @@ fn execute_pipeline(
             stage.args = args;
         }
     }
+    Ok(stages)
+}
+
+pub fn is_background(line: &str, vars: &HashMap<String, String>) -> Result<bool, String> {
+    let tokens = tokenize(line, vars)?;
+    Ok(tokens.last() == Some(&Token::Background))
+}
+
+pub struct BackgroundJob {
+    children: Vec<Option<Child>>,
+    status: i32,
+}
+
+impl BackgroundJob {
+    pub fn poll(&mut self) -> Result<Option<i32>, String> {
+        for child in &mut self.children {
+            if let Some(running) = child {
+                if let Some(status) = running.try_wait().map_err(|e| e.to_string())? {
+                    if !status.success() {
+                        self.status = status.code().unwrap_or(128);
+                    }
+                    *child = None;
+                }
+            }
+        }
+        Ok(if self.children.iter().all(Option::is_none) {
+            Some(self.status)
+        } else {
+            None
+        })
+    }
+
+    pub fn wait(&mut self) -> Result<i32, String> {
+        for child in &mut self.children {
+            if let Some(mut running) = child.take() {
+                let status = running.wait().map_err(|e| e.to_string())?;
+                if !status.success() {
+                    self.status = status.code().unwrap_or(128);
+                }
+            }
+        }
+        Ok(self.status)
+    }
+}
+
+pub fn start_background(
+    line: &str,
+    vars: &HashMap<String, String>,
+    aliases: &HashMap<String, Vec<String>>,
+) -> Result<BackgroundJob, String> {
+    let mut tokens = tokenize(line, vars)?;
+    if tokens.pop() != Some(Token::Background) {
+        return Err("missing background operator".into());
+    }
+    let stages = prepared_stages_tokens(tokens, aliases)?;
+    let count = stages.len();
+    let mut children = Vec::new();
+    let mut previous = None;
+    #[cfg(unix)]
+    let mut group: Option<libc::pid_t> = None;
+    for (index, stage) in stages.into_iter().enumerate() {
+        let mut command = Command::new(&stage.args[0]);
+        command.args(&stage.args[1..]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let target_group = group.unwrap_or(0);
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::setpgid(0, target_group) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    Ok(())
+                });
+            }
+        }
+        if let Some(path) = stage.input {
+            command.stdin(File::open(&path).map_err(|e| format!("{path}: {e}"))?);
+        } else if let Some(stdout) = previous.take() {
+            command.stdin(stdout);
+        } else {
+            command.stdin(Stdio::null());
+        }
+        if let Some((path, append)) = stage.output {
+            let file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .append(append)
+                .truncate(!append)
+                .open(&path)
+                .map_err(|e| format!("{path}: {e}"))?;
+            command.stdout(Stdio::from(file));
+        } else if index + 1 < count {
+            command.stdout(Stdio::piped());
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("{}: {e}", stage.args[0]))?;
+        #[cfg(unix)]
+        if group.is_none() {
+            group = Some(child.id() as libc::pid_t);
+        }
+        previous = child.stdout.take();
+        children.push(Some(child));
+    }
+    Ok(BackgroundJob {
+        children,
+        status: 0,
+    })
+}
+
+fn execute_pipeline(
+    line: &str,
+    vars: &HashMap<String, String>,
+    aliases: &HashMap<String, Vec<String>>,
+    capture: bool,
+) -> Result<(i32, Option<String>), String> {
+    let stages = prepared_stages(line, vars, aliases)?;
     let count = stages.len();
     if capture && stages.last().is_some_and(|stage| stage.output.is_some()) {
         return Err("capture cannot also redirect stdout".into());
@@ -301,6 +431,15 @@ mod tests {
                 Token::Word("a>b".into())
             ]
         );
+    }
+
+    #[test]
+    fn background_operator_cannot_come_from_variable() {
+        let vars = HashMap::from([("literal".into(), "&".into())]);
+        assert!(!is_background("printf $literal", &vars).unwrap());
+        assert!(!is_background("printf '&'", &vars).unwrap());
+        assert!(is_background("sleep 1 &", &vars).unwrap());
+        assert!(parse_pipeline(tokenize("echo hi & later", &vars).unwrap()).is_err());
     }
 
     #[test]

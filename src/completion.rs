@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const BUILTINS: &[&str] = &[
-    "cd", "print", "let", "export", "alias", "unalias", "try", "capture", "history", "help",
-    "exit", "run", "complete",
+    "cd", "print", "let", "export", "alias", "unalias", "try", "capture", "history", "jobs",
+    "wait", "help", "exit", "run", "complete",
 ];
 
 pub fn candidates(line: &str) -> Vec<String> {

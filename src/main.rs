@@ -21,6 +21,15 @@ struct Shell {
     functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
     call_depth: usize,
     last_status: i32,
+    allow_background: bool,
+    next_job_id: usize,
+    jobs: Vec<JobEntry>,
+}
+
+struct JobEntry {
+    id: usize,
+    command: String,
+    process: process::BackgroundJob,
 }
 
 #[derive(Clone, Debug)]
@@ -304,6 +313,8 @@ impl Shell {
                     | "run"
                     | "try"
                     | "capture"
+                    | "jobs"
+                    | "wait"
             ) || self.functions.contains_key(name)
             {
                 return Err("alias name conflicts with a built-in or function".into());
@@ -373,7 +384,7 @@ impl Shell {
         }
         if matches!(
             args[0].as_str(),
-            "exit" | "cd" | "print" | "help" | "history" | "complete" | "unalias"
+            "exit" | "cd" | "print" | "help" | "history" | "complete" | "unalias" | "jobs" | "wait"
         ) && process::has_operator(line, &self.vars)?
         {
             return Err("pipes and redirection currently require external commands".into());
@@ -418,12 +429,61 @@ impl Shell {
                 self.aliases.remove(&args[1]);
                 self.last_status = 0;
             }
+            "jobs" => {
+                for job in &mut self.jobs {
+                    let state = match job.process.poll()? {
+                        Some(code) => format!("done ({code})"),
+                        None => "running".into(),
+                    };
+                    println!("[{}] {state}  {}", job.id, job.command);
+                }
+                self.last_status = 0;
+            }
+            "wait" => {
+                if args.len() > 2 {
+                    return Err("wait accepts one job ID".into());
+                }
+                if let Some(id) = args.get(1) {
+                    let id: usize = id.parse().map_err(|_| "invalid job ID")?;
+                    let index = self
+                        .jobs
+                        .iter()
+                        .position(|job| job.id == id)
+                        .ok_or("unknown job ID")?;
+                    self.last_status = self.jobs.remove(index).process.wait()?;
+                } else {
+                    let mut status = 0;
+                    for mut job in self.jobs.drain(..) {
+                        let code = job.process.wait()?;
+                        if code != 0 {
+                            status = code;
+                        }
+                    }
+                    self.last_status = status;
+                }
+            }
             "help" => {
-                println!("helloShell 0.1\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
+                println!("helloShell 0.1\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, jobs, wait, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
                 self.last_status = 0;
             }
             _ => {
-                self.last_status = process::run(line, &self.vars, &self.aliases)?;
+                if process::is_background(line, &self.vars)? {
+                    if !self.allow_background {
+                        return Err("background jobs are interactive only".into());
+                    }
+                    let process = process::start_background(line, &self.vars, &self.aliases)?;
+                    self.next_job_id += 1;
+                    let id = self.next_job_id;
+                    self.jobs.push(JobEntry {
+                        id,
+                        command: line.into(),
+                        process,
+                    });
+                    println!("[{id}] started");
+                    self.last_status = 0;
+                } else {
+                    self.last_status = process::run(line, &self.vars, &self.aliases)?;
+                }
             }
         }
         if try_command {
@@ -547,6 +607,7 @@ fn main() -> ExitCode {
         };
         appearance.banner();
         shell.auto_cd = appearance.auto_cd;
+        shell.allow_background = true;
         shell.history = history::History::load();
         load_startup(&mut shell);
         let mut duration = Duration::ZERO;
@@ -685,5 +746,28 @@ mod tests {
             words("print $message", &shell.vars).unwrap(),
             ["print", "hello | cat"]
         );
+    }
+
+    #[test]
+    fn background_pipeline_can_be_waited_on() {
+        let path = env::temp_dir().join(format!("hellosh-bg-{}", std::process::id()));
+        let mut shell = Shell {
+            allow_background: true,
+            ..Shell::default()
+        };
+        shell
+            .execute(&format!("printf hello | wc -c > '{}' &", path.display()))
+            .unwrap();
+        assert_eq!(shell.jobs.len(), 1);
+        shell.execute("wait 1").unwrap();
+        assert!(shell.jobs.is_empty());
+        assert_eq!(shell.last_status, 0);
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), "5");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn background_jobs_are_interactive_only() {
+        assert!(Shell::default().execute("sleep 0 &").is_err());
     }
 }
