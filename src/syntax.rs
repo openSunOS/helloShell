@@ -211,6 +211,65 @@ pub fn words(line: &str, vars: &HashMap<String, String>) -> Result<Vec<String>, 
         .collect()
 }
 
+pub fn call_expression(
+    expression: &str,
+    vars: &HashMap<String, String>,
+) -> Result<Option<(String, Vec<String>)>, String> {
+    let expression = expression.trim();
+    if expression.starts_with(['\'', '"']) || !expression.ends_with(')') {
+        return Ok(None);
+    }
+    let Some((name, rest)) = expression.split_once('(') else {
+        return Ok(None);
+    };
+    if !valid_name(name.trim()) {
+        return Ok(None);
+    }
+    let arguments = &rest[..rest.len() - 1];
+    if arguments.trim().is_empty() {
+        return Ok(Some((name.trim().into(), Vec::new())));
+    }
+    let mut parts = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, ch) in arguments.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if quote == Some(ch) {
+            quote = None;
+            continue;
+        }
+        if quote.is_none() && matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+            continue;
+        }
+        if quote.is_none() && ch == ',' {
+            parts.push(&arguments[start..index]);
+            start = index + ch.len_utf8();
+        }
+    }
+    if quote.is_some() {
+        return Err("unclosed quote in function call".into());
+    }
+    parts.push(&arguments[start..]);
+    let mut values = Vec::new();
+    for part in parts {
+        let words = words(part.trim(), vars)?;
+        if words.len() != 1 {
+            return Err("each function argument must be one value".into());
+        }
+        values.push(words[0].clone());
+    }
+    Ok(Some((name.trim().into(), values)))
+}
+
 pub fn loop_values(
     expression: &str,
     vars: &HashMap<String, String>,
@@ -252,4 +311,24 @@ pub fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn function_call_arguments_keep_quotes_and_commas() {
+        let vars = HashMap::from([("name".into(), "a | b".into())]);
+        assert_eq!(
+            call_expression("join(\"hello, world\", $name)", &vars).unwrap(),
+            Some(("join".into(), vec!["hello, world".into(), "a | b".into()]))
+        );
+        assert_eq!(call_expression("\"literal(x)\"", &vars).unwrap(), None);
+    }
+
+    #[test]
+    fn function_call_rejects_multiple_words_per_argument() {
+        assert!(call_expression("join(a b)", &HashMap::new()).is_err());
+    }
 }

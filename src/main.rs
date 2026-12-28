@@ -12,7 +12,7 @@ mod history;
 mod process;
 mod syntax;
 
-use syntax::{loop_values, parse_script, valid_name, words, Statement};
+use syntax::{call_expression, loop_values, parse_script, valid_name, words, Statement};
 
 #[derive(Default)]
 struct Shell {
@@ -23,6 +23,7 @@ struct Shell {
     previous_dir: Option<std::path::PathBuf>,
     functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
     call_depth: usize,
+    return_value: Option<String>,
     last_status: i32,
     allow_background: bool,
     next_job_id: usize,
@@ -48,6 +49,9 @@ impl Shell {
 
     fn run_statements(&mut self, statements: &[Statement]) -> Result<bool, String> {
         for statement in statements {
+            if self.return_value.is_some() {
+                return Ok(true);
+            }
             match statement {
                 Statement::Command(number, line) => {
                     if !self
@@ -77,8 +81,17 @@ impl Shell {
                     let old = self.vars.get(name).cloned();
                     for item in items {
                         self.vars.insert(name.clone(), item);
-                        if !self.run_statements(body)? {
-                            return Ok(false);
+                        let continue_shell = self.run_statements(body)?;
+                        if !continue_shell || self.return_value.is_some() {
+                            match old {
+                                Some(ref value) => {
+                                    self.vars.insert(name.clone(), value.clone());
+                                }
+                                None => {
+                                    self.vars.remove(name);
+                                }
+                            }
+                            return Ok(continue_shell);
                         }
                     }
                     match old {
@@ -109,6 +122,18 @@ impl Shell {
             .strip_prefix("run ")
             .or_else(|| line.strip_prefix("try "))
             .unwrap_or(line);
+        if line == "return" || line.starts_with("return ") {
+            if self.call_depth == 0 {
+                return Err("return is only valid inside a function".into());
+            }
+            let values = words(line.strip_prefix("return").unwrap().trim(), &self.vars)?;
+            if values.len() > 1 {
+                return Err("return accepts one value".into());
+            }
+            self.return_value = Some(values.into_iter().next().unwrap_or_default());
+            self.last_status = 0;
+            return Ok(true);
+        }
         if let Some(rest) = line.strip_prefix("capture ") {
             let (name, command) = rest
                 .split_once('=')
@@ -173,13 +198,22 @@ impl Shell {
             if !valid_name(name) {
                 return Err(format!("invalid variable name: {name}"));
             }
-            let values = words(value.trim(), &self.vars)?;
-            if values.len() != 1 {
-                return Err("variable value must be one quoted or unquoted word".into());
-            }
-            self.vars.insert(name.to_owned(), values[0].clone());
+            let value = if let Some((function, args)) = call_expression(value.trim(), &self.vars)? {
+                let (continue_shell, value) = self.call_function(&function, &args)?;
+                if !continue_shell {
+                    return Ok(false);
+                }
+                value
+            } else {
+                let values = words(value.trim(), &self.vars)?;
+                if values.len() != 1 {
+                    return Err("variable value must be one quoted or unquoted word".into());
+                }
+                values[0].clone()
+            };
+            self.vars.insert(name.to_owned(), value.clone());
             if export {
-                env::set_var(name, &values[0]);
+                env::set_var(name, &value);
             }
             self.last_status = 0;
             return Ok(true);
@@ -195,25 +229,18 @@ impl Shell {
                 return Ok(true);
             }
         }
-        if let Some((params, body)) = self.functions.get(&args[0]).cloned() {
+        if let Some((function, values)) = call_expression(line, &self.vars)? {
+            if self.functions.contains_key(&function) {
+                let (continue_shell, _) = self.call_function(&function, &values)?;
+                return Ok(continue_shell);
+            }
+        }
+        if self.functions.contains_key(&args[0]) {
             if process::has_operator(line, &self.vars)? {
                 return Err("function calls cannot use pipes or redirection yet".into());
             }
-            if args.len() - 1 != params.len() {
-                return Err(format!("{} expects {} arguments", args[0], params.len()));
-            }
-            if self.call_depth >= 32 {
-                return Err("function call limit reached".into());
-            }
-            let saved = self.vars.clone();
-            for (name, value) in params.iter().zip(args.iter().skip(1)) {
-                self.vars.insert(name.clone(), value.clone());
-            }
-            self.call_depth += 1;
-            let result = self.run_statements(&body);
-            self.call_depth -= 1;
-            self.vars = saved;
-            return result;
+            let (continue_shell, _) = self.call_function(&args[0], &args[1..])?;
+            return Ok(continue_shell);
         }
         if matches!(
             args[0].as_str(),
@@ -307,7 +334,7 @@ impl Shell {
                 }
             }
             "help" => {
-                println!("helloShell 0.1\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, jobs, wait, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
+                println!("helloShell {}\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, jobs, wait, exit\nScripts: if, else, for, fn, return\nUsage: hellosh [script.hsh] | -c 'command' | --check script.hsh | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.", env!("CARGO_PKG_VERSION"));
                 self.last_status = 0;
             }
             _ => {
@@ -343,6 +370,32 @@ impl Shell {
         self.previous_dir = old;
         self.last_status = 0;
         Ok(())
+    }
+
+    fn call_function(&mut self, name: &str, args: &[String]) -> Result<(bool, String), String> {
+        let (params, body) = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("unknown function: {name}"))?;
+        if args.len() != params.len() {
+            return Err(format!("{name} expects {} arguments", params.len()));
+        }
+        if self.call_depth >= 32 {
+            return Err("function call limit reached".into());
+        }
+        let saved_vars = self.vars.clone();
+        let saved_return = self.return_value.take();
+        for (param, value) in params.iter().zip(args) {
+            self.vars.insert(param.clone(), value.clone());
+        }
+        self.call_depth += 1;
+        let result = self.run_statements(&body);
+        self.call_depth -= 1;
+        let value = self.return_value.take().unwrap_or_default();
+        self.return_value = saved_return;
+        self.vars = saved_vars;
+        result.map(|continue_shell| (continue_shell, value))
     }
 }
 
@@ -403,8 +456,27 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.get(1).map(String::as_str) == Some("--help") {
-        println!("helloShell {} · Hello my Shell\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config | --version\nRun hellosh without arguments for the interactive shell.", env!("CARGO_PKG_VERSION"));
+        println!("helloShell {} · Hello my Shell\nUsage: hellosh [script.hsh] | -c 'command' | --check script.hsh | --complete 'prefix' | --check-config | --version\nRun hellosh without arguments for the interactive shell.", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if args.get(1).map(String::as_str) == Some("--check") {
+        let Some(path) = args.get(2) else {
+            eprintln!("hellosh: --check needs a script path");
+            return ExitCode::from(2);
+        };
+        return match fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|script| parse_script(&script).map(|_| ()))
+        {
+            Ok(()) => {
+                println!("{path}: syntax OK");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("hellosh: {path}: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if args.get(1).map(String::as_str) == Some("--check-config") {
         return match appearance::Appearance::load() {
@@ -645,5 +717,58 @@ mod tests {
         assert!(!shell.execute("exit 7").unwrap());
         assert_eq!(shell.last_status, 7);
         assert!(shell.execute("exit 256").is_err());
+    }
+
+    #[test]
+    fn function_returns_one_safe_value() {
+        let script = "fn identity(value) {\nreturn $value\nlet skipped = yes\n}\nlet answer = identity(\"a b | cat\")\n";
+        let mut shell = Shell::default();
+        shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap();
+        assert_eq!(shell.vars.get("answer").unwrap(), "a b | cat");
+        assert!(!shell.vars.contains_key("skipped"));
+        assert_eq!(
+            words("print $answer", &shell.vars).unwrap(),
+            ["print", "a b | cat"]
+        );
+    }
+
+    #[test]
+    fn return_exits_nested_loop_and_can_call_another_function() {
+        let script = "fn first(value) {\nfor item in one two {\nreturn $item\n}\n}\nfn outer(value) {\nlet inner = first($value)\nreturn $inner\n}\nlet answer = outer(ignored)\n";
+        let mut shell = Shell::default();
+        shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap();
+        assert_eq!(shell.vars.get("answer").unwrap(), "one");
+        assert!(!shell.vars.contains_key("item"));
+        assert!(!shell.vars.contains_key("inner"));
+    }
+
+    #[test]
+    fn return_outside_function_is_an_error() {
+        assert!(Shell::default().execute("return nope").is_err());
+    }
+
+    #[test]
+    fn direct_function_call_and_exit_propagation_work() {
+        let script = "fn stop(value) {\nexit 9\n}\nstop(ignored)\nlet skipped = yes\n";
+        let mut shell = Shell::default();
+        assert!(!shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap());
+        assert_eq!(shell.last_status, 9);
+        assert!(!shell.vars.contains_key("skipped"));
+    }
+
+    #[test]
+    fn recursive_function_calls_have_a_limit() {
+        let script = "fn again() {\nagain()\n}\nagain()\n";
+        let mut shell = Shell::default();
+        assert!(shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap_err()
+            .contains("function call limit"));
     }
 }

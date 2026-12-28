@@ -8,7 +8,7 @@
 sh scripts/install.sh
 ```
 
-The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. This is the [v0.1.0 alpha milestone](docs/milestone-v0.1.0.md), verified locally on Linux.
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. This is the [v0.2.0 alpha milestone](docs/milestone-v0.2.0.md), verified locally on Linux.
 
 For a build without installation:
 
@@ -17,7 +17,7 @@ cargo run -- -c 'print "Hello my Shell"'
 cargo run -- example.hsh
 ```
 
-Current `.hsh` support includes one command per line, quoted arguments, `$name` or `${name}` variables, `let name = value`, `export NAME = value`, `run command args`, `try command args`, `capture name = command args`, `alias`, `cd`, `print`, `exit`, `if`/`else`, `for`, and `fn`. External commands receive arguments directly. Expanded variables are never reparsed as commands, split into extra arguments, or expanded as globs. Scripts stop on command errors or nonzero exit codes unless the command uses `try`.
+Current `.hsh` support includes one command per line, quoted arguments, `$name` or `${name}` variables, `let name = value`, `export NAME = value`, `run command args`, `try command args`, `capture name = command args`, `alias`, `cd`, `print`, `exit`, `if`/`else`, `for`, and functions with `return`. External commands receive arguments directly. Expanded variables are never reparsed as commands, split into extra arguments, or expanded as globs. Scripts stop on command errors or nonzero exit codes unless the command uses `try`.
 
 ```hsh
 let project = helloShell
@@ -34,6 +34,11 @@ fn greet(name) {
     print "Hello, $name"
 }
 greet "my shell"
+fn label(name) {
+    return "Hello, $name"
+}
+let greeting = label("my shell")
+print $greeting
 run printf 'hello' | wc -c > count.txt
 try false
 if $status != 0 {
@@ -44,6 +49,8 @@ print $message
 ```
 
 Block closing braces must be on their own line. `else {` must follow the closing brace on the next line. Conditions support a nonempty value, `==`, or `!=`. Loops iterate over whitespace-separated values; quoted values stay together. Function arguments are local to each call.
+
+Functions can return one string value with `return`. Assign a function result using `let result = function(arg1, arg2)`. A call with no `return` yields an empty string. Arguments remain single values after variable expansion, including spaces and shell operators. `return` outside a function is an error. `hellosh --check script.hsh` validates the script's block syntax without running it; runtime errors require execution to detect.
 
 File patterns expand only through `glob("pattern")` in a `for` loop. Matches are sorted, filenames with spaces remain one value, and more than 10,000 matches are rejected. A wildcard typed as an ordinary command argument remains literal.
 

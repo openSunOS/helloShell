@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
 "$binary" --help | grep -q 'Hello my Shell'
-"$binary" --version | grep -q '0.1.0'
+"$binary" --version | grep -q '0.2.0'
 "$binary" --check-config | grep -q 'config OK'
 [ "$("$binary" -c 'print "hello world"')" = 'hello world' ]
 
@@ -24,13 +24,29 @@ print $total
 for file in glob("*.hsh") {
     print $file
 }
+fn identity(value) {
+    return $value
+}
+let answer = identity("a b | cat")
+print $answer
 EOF
 
+"$binary" --check "$scratch/program.hsh" | grep -q 'syntax OK'
 output=$(cd "$scratch" && "$binary" program.hsh)
 printf '%s\n' "$output" | grep -q '^one | cat$'
 printf '%s\n' "$output" | grep -q '^handled$'
 printf '%s\n' "$output" | grep -q '^5$'
 printf '%s\n' "$output" | grep -q '^two file.hsh$'
+printf '%s\n' "$output" | grep -q '^a b | cat$'
+
+printf 'run touch should-not-exist\n' > "$scratch/not-run.hsh"
+"$binary" --check "$scratch/not-run.hsh" >/dev/null
+[ ! -e should-not-exist ]
+printf 'if true {\n' > "$scratch/broken.hsh"
+if "$binary" --check "$scratch/broken.hsh" >/dev/null 2>&1; then
+    echo 'syntax check accepted a missing brace' >&2
+    exit 1
+fi
 
 if "$binary" -c 'exit 7'; then
     echo 'exit status was not preserved' >&2
