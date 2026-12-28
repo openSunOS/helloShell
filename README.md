@@ -17,6 +17,9 @@ if $project == helloShell {
 for item in parser prompt scripts {
     print "Next: $item"
 }
+for file in glob("src/*.rs") {
+    print "Source: $file"
+}
 fn greet(name) {
     print "Hello, $name"
 }
@@ -31,6 +34,8 @@ print $message
 ```
 
 Block closing braces must be on their own line. `else {` must follow the closing brace on the next line. Conditions support a nonempty value, `==`, or `!=`. Loops iterate over whitespace-separated values; quoted values stay together. Function arguments are local to each call.
+
+File patterns expand only through `glob("pattern")` in a `for` loop. Matches are sorted, filenames with spaces remain one value, and more than 10,000 matches are rejected. A wildcard typed as an ordinary command argument remains literal.
 
 External commands support `|`, `<`, `>`, and `>>`. Built-ins and functions do not yet support pipes or redirection. Operators inside quotes or variables stay literal. There is no `eval`, command substitution, or semicolon command separator.
 

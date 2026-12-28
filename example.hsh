@@ -7,6 +7,9 @@ if $project == helloShell {
 for item in parser prompt scripts {
     print "Next: $item"
 }
+for file in glob("src/*.rs") {
+    print "Source: $file"
+}
 fn greet(name) {
     print "Hello, $name"
 }
