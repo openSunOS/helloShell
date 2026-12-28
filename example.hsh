@@ -1,0 +1,4 @@
+# Hello my Shell
+let project = helloShell
+print "Building $project"
+run cargo --version

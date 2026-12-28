@@ -1,0 +1,10 @@
+[package]
+name = "hellosh"
+version = "0.1.0"
+edition = "2021"
+description = "Hello my Shell"
+license = "MIT"
+
+[[bin]]
+name = "hellosh"
+path = "src/main.rs"
