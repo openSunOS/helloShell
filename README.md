@@ -39,13 +39,22 @@ style = "compact"
 [prompt]
 icons = false
 git = true
+
+[interactive]
+auto_cd = true
 ```
 
-The config reader currently supports only these TOML keys and simple values. It is not a general TOML parser. The prompt displays OS, user and host, working directory, Git branch and dirty marker, last exit status, and durations over two seconds. Git probes have a short timeout. ASCII is the default; set `icons = true` to use `❯`.
+The config reader currently supports only these TOML keys and simple values. It is not a general TOML parser. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. ASCII is the default; set `icons = true` to use `❯`.
+
+Interactive navigation accepts a directory path by itself, including `..` and `~/folder`. `cd -` returns to the previous directory. `auto_cd = false` disables direct-path navigation.
+
+Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix. History is currently displayed through the builtin, without arrow-key search.
+
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Use `complete git` inside helloShell or `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Tab-key integration and argument-specific providers are still pending.
 
 Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, and define functions. Full POSIX shell startup syntax and aliases are not implemented yet.
 
-This is still an early implementation, not yet a general-purpose login shell. Job control, line editing, history, completions, aliases, full TOML support, and OS-specific providers remain to be built.
+This is still an early implementation, not yet a general-purpose login shell. Job control, line editing, Tab-key completion, aliases, full TOML support, and command-specific OS providers remain to be built.
 
 ## Language direction
 

@@ -10,6 +10,7 @@ pub struct Appearance {
     pub banner: String,
     pub icons: bool,
     pub git: bool,
+    pub auto_cd: bool,
 }
 
 impl Default for Appearance {
@@ -18,6 +19,7 @@ impl Default for Appearance {
             banner: "compact".into(),
             icons: false,
             git: true,
+            auto_cd: true,
         }
     }
 }
@@ -86,6 +88,18 @@ impl Appearance {
                         }
                     };
                 }
+                ("interactive", "auto_cd") => {
+                    config.auto_cd = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(format!(
+                                "config line {}: interactive.auto_cd must be true or false",
+                                index + 1
+                            ))
+                        }
+                    };
+                }
                 _ => {
                     return Err(format!(
                         "config line {}: unknown setting {section}.{key}",
@@ -125,8 +139,8 @@ impl Appearance {
         };
         let mut details = format!("{} {user}@{} {path}{lock}", os_name(), hostname());
         if self.git {
-            if let Some((branch, dirty)) = git_state(&cwd) {
-                details.push_str(&format!(" ({branch}{})", if dirty { "*" } else { "" }));
+            if let Some((branch, markers)) = git_state(&cwd) {
+                details.push_str(&format!(" ({branch}{markers})"));
             }
         }
         if status != 0 {
@@ -188,7 +202,7 @@ fn timed_git(cwd: &Path, args: &[&str]) -> Option<String> {
                 let mut output = String::new();
                 use std::io::Read;
                 child.stdout.take()?.read_to_string(&mut output).ok()?;
-                return Some(output.trim().into());
+                return Some(output.trim_end().into());
             }
             Some(_) => return None,
             None if start.elapsed() < Duration::from_millis(150) => {
@@ -203,12 +217,38 @@ fn timed_git(cwd: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-fn git_state(cwd: &Path) -> Option<(String, bool)> {
+fn git_state(cwd: &Path) -> Option<(String, String)> {
     let branch = timed_git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])?;
-    let dirty = timed_git(cwd, &["status", "--porcelain", "-uno"])
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
-    Some((branch, dirty))
+    let status = timed_git(cwd, &["status", "--porcelain"]).unwrap_or_default();
+    Some((branch, git_markers(&status)))
+}
+
+fn git_markers(status: &str) -> String {
+    let mut staged = false;
+    let mut modified = false;
+    let mut untracked = false;
+    for line in status.lines() {
+        let bytes = line.as_bytes();
+        if bytes.len() < 2 {
+            continue;
+        }
+        if &bytes[..2] == b"??" {
+            untracked = true;
+            continue;
+        }
+        if bytes[0] != b' ' {
+            staged = true;
+        }
+        if bytes[1] != b' ' {
+            modified = true;
+        }
+    }
+    format!(
+        "{}{}{}",
+        if staged { "+" } else { "" },
+        if modified { "*" } else { "" },
+        if untracked { "?" } else { "" }
+    )
 }
 
 pub fn print_prompt(config: &Appearance, status: i32, duration: Duration) {
@@ -233,5 +273,11 @@ mod tests {
     #[test]
     fn bad_config_is_reported() {
         assert!(Appearance::parse("[prompt]\nicons = maybe").is_err());
+    }
+
+    #[test]
+    fn git_status_markers_are_distinct() {
+        assert_eq!(git_markers("M  staged\n M edited\n?? new\n"), "+*?");
+        assert_eq!(git_markers(""), "");
     }
 }

@@ -6,11 +6,16 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 mod appearance;
+mod completion;
+mod history;
 mod process;
 
 #[derive(Default)]
 struct Shell {
     vars: HashMap<String, String>,
+    history: history::History,
+    auto_cd: bool,
+    previous_dir: Option<std::path::PathBuf>,
     functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
     call_depth: usize,
     last_status: i32,
@@ -281,6 +286,13 @@ impl Shell {
         if args.is_empty() {
             return Ok(true);
         }
+        if self.auto_cd && args.len() == 1 && !process::has_operator(line, &self.vars)? {
+            let path = expand_home(&args[0]);
+            if path.is_dir() {
+                self.change_dir(&path)?;
+                return Ok(true);
+            }
+        }
         if let Some((params, body)) = self.functions.get(&args[0]).cloned() {
             if process::has_operator(line, &self.vars)? {
                 return Err("function calls cannot use pipes or redirection yet".into());
@@ -301,8 +313,10 @@ impl Shell {
             self.vars = saved;
             return result;
         }
-        if matches!(args[0].as_str(), "exit" | "cd" | "print" | "help")
-            && process::has_operator(line, &self.vars)?
+        if matches!(
+            args[0].as_str(),
+            "exit" | "cd" | "print" | "help" | "history" | "complete"
+        ) && process::has_operator(line, &self.vars)?
         {
             return Err("pipes and redirection currently require external commands".into());
         }
@@ -312,20 +326,35 @@ impl Shell {
                 if args.len() > 2 {
                     return Err("cd accepts one path".into());
                 }
-                let path = args
-                    .get(1)
-                    .cloned()
-                    .or_else(|| env::var("HOME").ok())
-                    .ok_or("HOME is unset")?;
-                env::set_current_dir(&path).map_err(|e| format!("cd: {e}"))?;
-                self.last_status = 0;
+                let path = args.get(1).cloned().unwrap_or_else(|| "~".into());
+                if path == "-" {
+                    let previous = self
+                        .previous_dir
+                        .clone()
+                        .ok_or("cd: no previous directory")?;
+                    self.change_dir(&previous)?;
+                    println!("{}", env::current_dir().unwrap_or_default().display());
+                } else {
+                    self.change_dir(&expand_home(&path))?;
+                }
             }
             "print" => {
                 println!("{}", args[1..].join(" "));
                 self.last_status = 0;
             }
+            "history" => {
+                self.history.display();
+                self.last_status = 0;
+            }
+            "complete" => {
+                let input = line.strip_prefix("complete ").unwrap_or("");
+                for candidate in completion::candidates(input) {
+                    println!("{candidate}");
+                }
+                self.last_status = 0;
+            }
             "help" => {
-                println!("helloShell 0.1\nCommands: cd, print, let, export, run, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --check-config\nArguments are never reparsed as shell code.");
+                println!("helloShell 0.1\nCommands: cd, print, let, export, run, history, complete, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.");
                 self.last_status = 0;
             }
             _ => {
@@ -334,6 +363,28 @@ impl Shell {
         }
         Ok(true)
     }
+
+    fn change_dir(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let old = env::current_dir().ok();
+        env::set_current_dir(path).map_err(|e| format!("cd: {}: {e}", path.display()))?;
+        self.previous_dir = old;
+        self.last_status = 0;
+        Ok(())
+    }
+}
+
+fn expand_home(value: &str) -> std::path::PathBuf {
+    if value == "~" {
+        return env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| value.into());
+    }
+    if let Some(rest) = value.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return std::path::PathBuf::from(home).join(rest);
+        }
+    }
+    value.into()
 }
 
 fn valid_name(name: &str) -> bool {
@@ -378,6 +429,12 @@ fn load_startup(shell: &mut Shell) {
 fn main() -> ExitCode {
     let mut shell = Shell::default();
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--complete") {
+        for candidate in completion::candidates(args.get(2).map(String::as_str).unwrap_or("")) {
+            println!("{candidate}");
+        }
+        return ExitCode::SUCCESS;
+    }
     if args.get(1).map(String::as_str) == Some("--check-config") {
         return match appearance::Appearance::load() {
             Ok(_) => {
@@ -416,6 +473,8 @@ fn main() -> ExitCode {
             }
         };
         appearance.banner();
+        shell.auto_cd = appearance.auto_cd;
+        shell.history = history::History::load();
         load_startup(&mut shell);
         let stdin = io::stdin();
         let mut line = String::new();
@@ -426,6 +485,7 @@ fn main() -> ExitCode {
             if stdin.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
+            shell.history.record(&line);
             let start = Instant::now();
             if !run_line(&mut shell, &line, 1) {
                 break;
