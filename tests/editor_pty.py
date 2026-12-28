@@ -16,15 +16,28 @@ process = subprocess.Popen(
     env={**os.environ, "HOME": "/tmp/hellosh-editor-test-home"},
 )
 os.close(slave)
-time.sleep(0.2)
+output = bytearray()
+
+
+def read_until(marker: bytes, count: int = 1, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while output.count(marker) < count and time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.1)
+        if ready:
+            output.extend(os.read(master, 65536))
+    assert output.count(marker) >= count, output
+
+
+read_until(b"\x1b[?2004h")
 os.write(master, b"\x1b[200~print injected\nprint extra\x1b[201~")
-time.sleep(0.1)
+read_until(b"Multiline paste blocked")
 os.write(master, b"pri\t safe\r")
-time.sleep(0.2)
+read_until(b"safe\r\n")
+read_until(b"\x1b[?2004h", count=2)
 os.write(master, b"exit\r")
 
-output = bytearray()
-while True:
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
     ready, _, _ = select.select([master], [], [], 0.3)
     if ready:
         try:
@@ -33,6 +46,8 @@ while True:
             break
     if process.poll() is not None:
         break
+if process.poll() is None:
+    process.kill()
 process.wait(timeout=3)
 os.close(master)
 

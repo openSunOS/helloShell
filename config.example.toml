@@ -4,6 +4,8 @@ style = "compact"
 [prompt]
 icons = false
 git = true
+theme = "default"
+color = "auto"
 
 [interactive]
 auto_cd = true

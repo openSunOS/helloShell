@@ -55,12 +55,14 @@ style = "compact"
 [prompt]
 icons = false
 git = true
+theme = "default" # or "minimal"
+color = "auto" # "always" or "never"
 
 [interactive]
 auto_cd = true
 ```
 
-The config reader currently supports only these TOML keys and simple values. It is not a general TOML parser. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. ASCII is the default; set `icons = true` to use `❯`.
+The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. ASCII is the default; set `icons = true` to use `❯`. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
 
 Interactive navigation accepts a directory path by itself, including `..` and `~/folder`. `cd -` returns to the previous directory. `auto_cd = false` disables direct-path navigation.
 
@@ -72,7 +74,11 @@ The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspa
 
 Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, define functions, and define aliases. Full POSIX shell startup syntax is not implemented yet.
 
-This is still an early implementation, not yet a general-purpose login shell. Job control, full TOML support, and dynamic command-specific completion providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
+This is still an early implementation, not yet a general-purpose login shell. Job control and dynamic command-specific completion providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
+
+## Build checks
+
+CI runs formatting, Clippy, tests, and the pseudo-terminal editor test on Linux. It also runs `cargo check` for FreeBSD, NetBSD, and illumos targets. These checks establish that Rust code type-checks for those targets; native runtime testing and linking are still needed. The installed Rust toolchain does not list an OpenBSD target, so OpenBSD is not in this cross-check matrix.
 
 ## Language direction
 

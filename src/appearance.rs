@@ -1,9 +1,61 @@
+use serde::Deserialize;
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct FileConfig {
+    banner: BannerConfig,
+    prompt: PromptConfig,
+    interactive: InteractiveConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct BannerConfig {
+    style: String,
+}
+impl Default for BannerConfig {
+    fn default() -> Self {
+        Self {
+            style: "compact".into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PromptConfig {
+    icons: bool,
+    git: bool,
+    theme: String,
+    color: String,
+}
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            icons: false,
+            git: true,
+            theme: "default".into(),
+            color: "auto".into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct InteractiveConfig {
+    auto_cd: bool,
+}
+impl Default for InteractiveConfig {
+    fn default() -> Self {
+        Self { auto_cd: true }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Appearance {
@@ -11,6 +63,8 @@ pub struct Appearance {
     pub icons: bool,
     pub git: bool,
     pub auto_cd: bool,
+    pub theme: String,
+    pub color: String,
 }
 
 impl Default for Appearance {
@@ -20,6 +74,8 @@ impl Default for Appearance {
             icons: false,
             git: true,
             auto_cd: true,
+            theme: "default".into(),
+            color: "auto".into(),
         }
     }
 }
@@ -37,78 +93,24 @@ impl Appearance {
     }
 
     fn parse(input: &str) -> Result<Self, String> {
-        let mut config = Self::default();
-        let mut section = "";
-        for (index, raw) in input.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if line.starts_with('[') && line.ends_with(']') {
-                section = &line[1..line.len() - 1];
-                continue;
-            }
-            let (key, value) = line
-                .split_once('=')
-                .ok_or_else(|| format!("config line {}: expected key = value", index + 1))?;
-            let key = key.trim();
-            let value = value.trim();
-            match (section, key) {
-                ("banner", "style") => {
-                    let style = value.trim_matches('"');
-                    if !matches!(style, "full" | "compact" | "off") {
-                        return Err(format!(
-                            "config line {}: banner.style must be full, compact, or off",
-                            index + 1
-                        ));
-                    }
-                    config.banner = style.into();
-                }
-                ("prompt", "icons") => {
-                    config.icons = match value {
-                        "true" => true,
-                        "false" => false,
-                        _ => {
-                            return Err(format!(
-                                "config line {}: prompt.icons must be true or false",
-                                index + 1
-                            ))
-                        }
-                    };
-                }
-                ("prompt", "git") => {
-                    config.git = match value {
-                        "true" => true,
-                        "false" => false,
-                        _ => {
-                            return Err(format!(
-                                "config line {}: prompt.git must be true or false",
-                                index + 1
-                            ))
-                        }
-                    };
-                }
-                ("interactive", "auto_cd") => {
-                    config.auto_cd = match value {
-                        "true" => true,
-                        "false" => false,
-                        _ => {
-                            return Err(format!(
-                                "config line {}: interactive.auto_cd must be true or false",
-                                index + 1
-                            ))
-                        }
-                    };
-                }
-                _ => {
-                    return Err(format!(
-                        "config line {}: unknown setting {section}.{key}",
-                        index + 1
-                    ))
-                }
-            }
+        let file: FileConfig = toml::from_str(input).map_err(|e| format!("config: {e}"))?;
+        if !matches!(file.banner.style.as_str(), "full" | "compact" | "off") {
+            return Err("banner.style must be full, compact, or off".into());
         }
-        Ok(config)
+        if !matches!(file.prompt.theme.as_str(), "default" | "minimal") {
+            return Err("prompt.theme must be default or minimal".into());
+        }
+        if !matches!(file.prompt.color.as_str(), "auto" | "always" | "never") {
+            return Err("prompt.color must be auto, always, or never".into());
+        }
+        Ok(Self {
+            banner: file.banner.style,
+            icons: file.prompt.icons,
+            git: file.prompt.git,
+            auto_cd: file.interactive.auto_cd,
+            theme: file.prompt.theme,
+            color: file.prompt.color,
+        })
     }
 
     pub fn banner(&self) {
@@ -137,7 +139,11 @@ impl Appearance {
         } else {
             ""
         };
-        let mut details = format!("{} {user}@{} {path}{lock}", os_name(), hostname());
+        let mut details = if self.theme == "minimal" {
+            format!("{path}{lock}")
+        } else {
+            format!("{} {user}@{} {path}{lock}", os_name(), hostname())
+        };
         if self.git {
             if let Some((branch, markers)) = git_state(&cwd) {
                 details.push_str(&format!(" ({branch}{markers})"));
@@ -148,6 +154,13 @@ impl Appearance {
         }
         if duration >= Duration::from_secs(2) {
             details.push_str(&format!(" [{:.1}s]", duration.as_secs_f64()));
+        }
+        let color = self.color == "always"
+            || (self.color == "auto"
+                && std::io::stdout().is_terminal()
+                && env::var_os("NO_COLOR").is_none());
+        if color {
+            details = format!("\x1b[36m{details}\x1b[0m");
         }
         format!("{details}\n{} ", if self.icons { "❯" } else { ">" })
     }
@@ -273,6 +286,20 @@ mod tests {
     #[test]
     fn bad_config_is_reported() {
         assert!(Appearance::parse("[prompt]\nicons = maybe").is_err());
+        assert!(Appearance::parse("[prompt]\nunknown = true").is_err());
+        assert!(Appearance::parse("[banner]\nstyle = \"loud\"").is_err());
+    }
+
+    #[test]
+    fn full_toml_comments_and_minimal_theme_work() {
+        let config = Appearance::parse(
+            "[prompt]\ntheme = \"minimal\" # short prompt\ncolor = \"never\"\ngit = false\n",
+        )
+        .unwrap();
+        let prompt = config.prompt(3, Duration::ZERO);
+        assert!(prompt.contains("[exit 3]"));
+        assert!(!prompt.contains('@'));
+        assert!(!prompt.contains("\x1b["));
     }
 
     #[test]
