@@ -8,7 +8,7 @@
 sh scripts/install.sh
 ```
 
-The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. This is the [v0.2.0 alpha milestone](docs/milestone-v0.2.0.md), verified locally on Linux.
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is the [v0.2.1 reliability milestone](docs/milestone-v0.2.1.md), verified locally on Linux.
 
 For a build without installation:
 
@@ -92,7 +92,7 @@ Interactive navigation accepts a directory path by itself, including `..` and `~
 
 Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix.
 
-The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are suggested for Git, ZFS, SMF, systemd, package managers, and network tools. Dynamic OS-specific argument providers are still pending.
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are suggested for Git, ZFS, SMF, systemd, package managers, and network tools. Dynamic OS-specific argument providers are still pending.
 
 The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline paste is blocked so it cannot silently run several commands. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 

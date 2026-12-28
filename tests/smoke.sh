@@ -6,12 +6,15 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
 "$binary" --help | grep -q 'Hello my Shell'
-"$binary" --version | grep -q '0.2.0'
+"$binary" --version | grep -q '0.2.1'
 "$binary" --check-config | grep -q 'config OK'
 [ "$("$binary" -c 'print "hello world"')" = 'hello world' ]
+[ "$(HOME="$scratch" "$binary" -c 'print ~/file')" = "$scratch/file" ]
+[ "$(HOME="$scratch" "$binary" -c "print '~/file'")" = '~/file' ]
 
 printf 'one\n' > "$scratch/one.hsh"
 printf 'two\n' > "$scratch/two file.hsh"
+"$binary" --complete "cat $scratch/two" | grep -Fq "$scratch/two\\ file.hsh"
 cat > "$scratch/program.hsh" <<'EOF'
 let marker = 'one | cat'
 print $marker

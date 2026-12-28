@@ -61,6 +61,15 @@ pub(crate) fn tokenize(line: &str, vars: &HashMap<String, String>) -> Result<Vec
                 }
                 active = true;
             }
+            '~' if quote.is_none()
+                && !active
+                && chars
+                    .peek()
+                    .is_none_or(|next| *next == '/' || next.is_whitespace()) =>
+            {
+                word.push_str(&env::var("HOME").unwrap_or_else(|_| "~".into()));
+                active = true;
+            }
             c if c.is_whitespace() && quote.is_none() => {
                 if active {
                     tokens.push(Token::Word(std::mem::take(&mut word)));
@@ -330,5 +339,18 @@ mod tests {
     #[test]
     fn function_call_rejects_multiple_words_per_argument() {
         assert!(call_expression("join(a b)", &HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn unquoted_tilde_expands_without_reparsing() {
+        let home = env::var("HOME").unwrap();
+        assert_eq!(
+            words("print ~/file", &HashMap::new()).unwrap(),
+            ["print", &format!("{home}/file")]
+        );
+        assert_eq!(
+            words("print '~/file'", &HashMap::new()).unwrap(),
+            ["print", "~/file"]
+        );
     }
 }

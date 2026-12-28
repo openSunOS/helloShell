@@ -4,6 +4,40 @@ use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 
+struct SpawnGuard {
+    children: Vec<Child>,
+    armed: bool,
+}
+
+impl SpawnGuard {
+    fn new() -> Self {
+        Self {
+            children: Vec::new(),
+            armed: true,
+        }
+    }
+    fn push(&mut self, child: Child) {
+        self.children.push(child);
+    }
+    fn finish(mut self) -> Vec<Child> {
+        self.armed = false;
+        std::mem::take(&mut self.children)
+    }
+}
+
+impl Drop for SpawnGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            for child in &mut self.children {
+                let _ = child.kill();
+            }
+            for child in &mut self.children {
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Stage {
     args: Vec<String>,
@@ -139,7 +173,7 @@ pub fn start_background(
     }
     let stages = prepared_stages_tokens(tokens, aliases)?;
     let count = stages.len();
-    let mut children = Vec::new();
+    let mut children = SpawnGuard::new();
     let mut previous = None;
     #[cfg(unix)]
     let mut group: Option<libc::pid_t> = None;
@@ -187,10 +221,10 @@ pub fn start_background(
             group = Some(child.id() as libc::pid_t);
         }
         previous = child.stdout.take();
-        children.push(Some(child));
+        children.push(child);
     }
     Ok(BackgroundJob {
-        children,
+        children: children.finish().into_iter().map(Some).collect(),
         status: 0,
     })
 }
@@ -206,7 +240,7 @@ fn execute_pipeline(
     if capture && stages.last().is_some_and(|stage| stage.output.is_some()) {
         return Err("capture cannot also redirect stdout".into());
     }
-    let mut children: Vec<Child> = Vec::new();
+    let mut children = SpawnGuard::new();
     let mut previous = None;
     let mut reader: Option<std::thread::JoinHandle<Result<String, String>>> = None;
     for (index, stage) in stages.into_iter().enumerate() {
@@ -268,7 +302,7 @@ fn execute_pipeline(
         children.push(child);
     }
     let mut code = 0;
-    for mut child in children {
+    for mut child in children.finish() {
         let status = child.wait().map_err(|e| e.to_string())?;
         if !status.success() {
             code = status.code().unwrap_or(128);
@@ -390,5 +424,37 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
         assert!(result.unwrap_err().contains("exceeds 1 MiB"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_guard_kills_and_reaps_unfinished_children() {
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        let mut guard = SpawnGuard::new();
+        guard.push(child);
+        drop(guard);
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+
+    #[test]
+    fn failed_later_pipeline_stage_returns_an_error() {
+        let name = "hellosh_command_that_does_not_exist_2839";
+        assert!(run(
+            &format!("sleep 1 | {name}"),
+            &HashMap::new(),
+            &HashMap::new()
+        )
+        .is_err());
+        assert!(start_background(
+            &format!("sleep 1 | {name} &"),
+            &HashMap::new(),
+            &HashMap::new()
+        )
+        .is_err());
     }
 }

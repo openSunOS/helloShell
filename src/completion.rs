@@ -8,20 +8,83 @@ const BUILTINS: &[&str] = &[
     "wait", "help", "exit", "run", "complete",
 ];
 
+struct Context {
+    completed: Vec<String>,
+    prefix: String,
+    start: usize,
+}
+
+fn context(line: &str) -> Context {
+    let mut completed = Vec::new();
+    let mut word = String::new();
+    let mut active = false;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, ch) in line.char_indices() {
+        if escaped {
+            word.push(ch);
+            escaped = false;
+            active = true;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            active = true;
+            continue;
+        }
+        if quote == Some(ch) {
+            quote = None;
+            continue;
+        }
+        if quote.is_none() && matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+            active = true;
+            continue;
+        }
+        if ch.is_whitespace() && quote.is_none() {
+            if active {
+                completed.push(std::mem::take(&mut word));
+                active = false;
+            }
+            start = index + ch.len_utf8();
+            continue;
+        }
+        word.push(ch);
+        active = true;
+    }
+    Context {
+        completed,
+        prefix: if active { word } else { String::new() },
+        start,
+    }
+}
+
+pub fn replacement_start(line: &str) -> usize {
+    context(line).start
+}
+
+fn escape_candidate(value: &str) -> String {
+    let mut escaped = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '~' | ':') {
+            escaped.push(ch);
+        } else {
+            escaped.push('\\');
+            escaped.push(ch);
+        }
+    }
+    escaped
+}
+
 pub fn candidates(line: &str) -> Vec<String> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    let prefix = if line.ends_with(char::is_whitespace) {
-        ""
-    } else {
-        parts.last().copied().unwrap_or("")
-    };
-    let before = parts
-        .len()
-        .saturating_sub(usize::from(!line.ends_with(char::is_whitespace)));
+    let context = context(line);
+    let prefix = context.prefix.as_str();
+    let before = context.completed.len();
     let command_position = before == 0
         || (before == 1
             && matches!(
-                parts.first().copied(),
+                context.completed.first().map(String::as_str),
                 Some("sudo" | "doas" | "pfexec" | "run")
             ));
     let mut found = BTreeSet::new();
@@ -40,8 +103,13 @@ pub fn candidates(line: &str) -> Vec<String> {
             for dir in env::split_paths(&path) {
                 if let Ok(entries) = fs::read_dir(dir) {
                     for entry in entries.flatten() {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        if name.starts_with(prefix) && is_executable(&entry.path()) {
+                        let Ok(name) = entry.file_name().into_string() else {
+                            continue;
+                        };
+                        if !name.chars().any(char::is_control)
+                            && name.starts_with(prefix)
+                            && is_executable(&entry.path())
+                        {
                             found.insert(name);
                         }
                     }
@@ -50,9 +118,10 @@ pub fn candidates(line: &str) -> Vec<String> {
         }
     }
     if !command_position && !prefix.contains('/') {
-        let command = parts
+        let command = context
+            .completed
             .iter()
-            .copied()
+            .map(String::as_str)
             .find(|part| !matches!(*part, "sudo" | "doas" | "pfexec" | "run" | "try"));
         if let Some(command) = command {
             for option in subcommands(command) {
@@ -72,8 +141,10 @@ pub fn candidates(line: &str) -> Vec<String> {
     let parent = expand_home(&parent);
     if let Ok(entries) = fs::read_dir(parent) {
         for entry in entries.flatten() {
-            let file = entry.file_name().to_string_lossy().into_owned();
-            if file.starts_with(name) {
+            let Ok(file) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !file.chars().any(char::is_control) && file.starts_with(name) {
                 let value = if let Some((base, _)) = prefix.rsplit_once('/') {
                     format!("{base}/{file}")
                 } else {
@@ -88,7 +159,11 @@ pub fn candidates(line: &str) -> Vec<String> {
             }
         }
     }
-    found.into_iter().take(100).collect()
+    found
+        .into_iter()
+        .take(100)
+        .map(|value| escape_candidate(&value))
+        .collect()
 }
 
 fn expand_home(path: &Path) -> PathBuf {
@@ -195,5 +270,23 @@ mod tests {
     fn os_command_subcommands_are_suggested() {
         assert!(candidates("systemctl sta").contains(&"status".into()));
         assert!(candidates("sudo zfs sna").contains(&"snapshot".into()));
+    }
+
+    #[test]
+    fn completion_escapes_spaces_and_recognizes_escaped_prefixes() {
+        let dir = env::temp_dir().join(format!("hellosh-completion-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a b.txt"), "").unwrap();
+        fs::write(dir.join("a\nb.txt"), "").unwrap();
+        let prefix = format!("cat {}/a", dir.display());
+        let candidate = format!("{}/a\\ b.txt", dir.display());
+        assert!(candidates(&prefix).contains(&candidate));
+        let escaped_prefix = format!("cat {}/a\\ b", dir.display());
+        assert!(candidates(&escaped_prefix).contains(&candidate));
+        assert_eq!(replacement_start("cat a\\ b"), 4);
+        assert!(!candidates(&prefix)
+            .iter()
+            .any(|candidate| candidate.contains('\n')));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

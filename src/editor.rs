@@ -113,7 +113,7 @@ fn complete(line: &mut String, cursor: &mut usize, out: &mut impl Write) -> io::
         write!(out, "\x07")?;
         return out.flush();
     }
-    let start = line.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+    let start = completion::replacement_start(line);
     let current = &line[start..];
     let common = candidates
         .iter()
@@ -126,7 +126,10 @@ fn complete(line: &mut String, cursor: &mut usize, out: &mut impl Write) -> io::
                 .map(|(c, _)| c)
                 .collect()
         });
-    if common.len() > current.len() {
+    if candidates.len() == 1 && candidates[0] != current {
+        line.replace_range(start.., &candidates[0]);
+        *cursor = line.len();
+    } else if common.starts_with(current) && common.len() > current.len() {
         line.replace_range(start.., &common);
         *cursor = line.len();
     } else if candidates.len() > 1 {
@@ -290,5 +293,18 @@ mod tests {
         let mut cursor = line.len();
         complete(&mut line, &mut cursor, &mut Vec::new()).unwrap();
         assert_eq!(line, "print");
+    }
+
+    #[test]
+    fn completion_replaces_a_quoted_path_with_an_escaped_word() {
+        let dir =
+            std::env::temp_dir().join(format!("hellosh-editor-completion-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("one file.txt"), "").unwrap();
+        let mut line = format!("cat '{}/one f", dir.display());
+        let mut cursor = line.len();
+        complete(&mut line, &mut cursor, &mut Vec::new()).unwrap();
+        assert_eq!(line, format!("cat {}/one\\ file.txt", dir.display()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
