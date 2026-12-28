@@ -1,7 +1,8 @@
+use crate::tui;
 use serde::Deserialize;
 use std::env;
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -139,30 +140,70 @@ impl Appearance {
         } else {
             ""
         };
-        let mut details = if self.theme == "minimal" {
-            format!("{path}{lock}")
-        } else {
-            format!("{} {user}@{} {path}{lock}", os_name(), hostname())
-        };
+        let color = tui::color_enabled(&self.color);
+        let mut details = String::from("\x1b[38;5;45m◈\x1b[0m ");
+        if self.theme != "minimal" {
+            details.push_str(&tui::ribbon(
+                &format!("{} · {user}", os_name()),
+                15,
+                60,
+                color,
+                true,
+            ));
+            details.push_str(&tui::ribbon(&hostname(), 15, 24, color, false));
+        }
+        details.push_str(&tui::ribbon(
+            &format!("⌂ {path}{lock}"),
+            15,
+            31,
+            color,
+            self.theme == "minimal",
+        ));
         if self.git {
             if let Some((branch, markers)) = git_state(&cwd) {
-                details.push_str(&format!(" ({branch}{markers})"));
+                details.push_str(&tui::ribbon(
+                    &format!("branch {branch}{markers}"),
+                    0,
+                    180,
+                    color,
+                    false,
+                ));
             }
         }
         if status != 0 {
-            details.push_str(&format!(" [exit {status}]"));
+            details.push_str(&tui::ribbon(
+                &format!("exit {status}"),
+                15,
+                160,
+                color,
+                false,
+            ));
         }
         if duration >= Duration::from_secs(2) {
-            details.push_str(&format!(" [{:.1}s]", duration.as_secs_f64()));
+            details.push_str(&tui::ribbon(
+                &format!("ran {:.1}s", duration.as_secs_f64()),
+                0,
+                214,
+                color,
+                false,
+            ));
         }
-        let color = self.color == "always"
-            || (self.color == "auto"
-                && std::io::stdout().is_terminal()
-                && env::var_os("NO_COLOR").is_none());
-        if color {
-            details = format!("\x1b[36m{details}\x1b[0m");
-        }
-        format!("{details}\n{} ", if self.icons { "❯" } else { ">" })
+        let marker = if self.icons {
+            if status == 0 {
+                "❯"
+            } else {
+                "✘"
+            }
+        } else if status == 0 {
+            "●"
+        } else {
+            "!"
+        };
+        format!(
+            "{details}\n{} {} ",
+            tui::paint("╰─", "1;38;5;45", color),
+            tui::paint(marker, "1;38;5;45", color)
+        )
     }
 }
 

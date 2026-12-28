@@ -11,6 +11,7 @@ mod editor;
 mod history;
 mod process;
 mod syntax;
+mod tui;
 
 use syntax::{call_expression, loop_values, parse_script, valid_name, words, Statement};
 
@@ -244,7 +245,25 @@ impl Shell {
         }
         if matches!(
             args[0].as_str(),
-            "exit" | "cd" | "print" | "help" | "history" | "complete" | "unalias" | "jobs" | "wait"
+            "exit"
+                | "cd"
+                | "print"
+                | "help"
+                | "history"
+                | "complete"
+                | "unalias"
+                | "jobs"
+                | "wait"
+                | "pwd"
+                | "mkdir"
+                | "touch"
+                | "cp"
+                | "mv"
+                | "rm"
+                | "which"
+                | "clear"
+                | "cat"
+                | "ls"
         ) && process::has_operator(line, &self.vars)?
         {
             return Err("pipes and redirection currently require external commands".into());
@@ -281,6 +300,141 @@ impl Shell {
             "print" => {
                 println!("{}", args[1..].join(" "));
                 self.last_status = 0;
+            }
+            "pwd" => {
+                if args.len() != 1 {
+                    return Err("pwd takes no arguments".into());
+                }
+                println!("{}", env::current_dir().unwrap_or_default().display());
+                self.last_status = 0;
+            }
+            "mkdir" => {
+                if args.len() < 2 {
+                    return Err("usage: mkdir [-p] path...".into());
+                }
+                let parents = args[1] == "-p";
+                let paths = if parents { &args[2..] } else { &args[1..] };
+                if paths.is_empty() {
+                    return Err("mkdir: missing path".into());
+                }
+                for path in paths {
+                    let result = if parents {
+                        fs::create_dir_all(path)
+                    } else {
+                        fs::create_dir(path)
+                    };
+                    result.map_err(|e| format!("mkdir: {path}: {e}"))?;
+                }
+                self.last_status = 0;
+            }
+            "touch" => {
+                if args.len() < 2 {
+                    return Err("usage: touch path...".into());
+                }
+                for path in &args[1..] {
+                    if !std::path::Path::new(path).exists() {
+                        fs::File::create(path).map_err(|e| format!("touch: {path}: {e}"))?;
+                    } else {
+                        let file = fs::OpenOptions::new()
+                            .write(true)
+                            .open(path)
+                            .map_err(|e| format!("touch: {path}: {e}"))?;
+                        file.set_modified(std::time::SystemTime::now())
+                            .map_err(|e| format!("touch: {path}: {e}"))?;
+                    }
+                }
+                self.last_status = 0;
+            }
+            "cp" | "mv" => {
+                if args.len() != 3 {
+                    return Err(format!("usage: {} source destination", args[0]));
+                }
+                let result = if args[0] == "cp" {
+                    fs::copy(&args[1], &args[2]).map(|_| ())
+                } else {
+                    fs::rename(&args[1], &args[2])
+                };
+                result.map_err(|e| format!("{}: {e}", args[0]))?;
+                self.last_status = 0;
+            }
+            "rm" => {
+                if args.len() < 2 {
+                    return Err("usage: rm [-r] path...".into());
+                }
+                let recursive = args[1] == "-r" || args[1] == "-rf" || args[1] == "-fr";
+                let paths = if recursive { &args[2..] } else { &args[1..] };
+                if paths.is_empty() {
+                    return Err("rm: missing path".into());
+                }
+                for path in paths {
+                    let target = std::path::Path::new(path);
+                    if target.is_dir() {
+                        if !recursive {
+                            return Err(format!("rm: {path}: is a directory (use -r)"));
+                        }
+                        fs::remove_dir_all(target).map_err(|e| format!("rm: {path}: {e}"))?;
+                    } else {
+                        fs::remove_file(target).map_err(|e| format!("rm: {path}: {e}"))?;
+                    }
+                }
+                self.last_status = 0;
+            }
+            "which" => {
+                if args.len() != 2 {
+                    return Err("usage: which command".into());
+                }
+                let path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+                    .map(|dir| dir.join(&args[1]))
+                    .find(|p| p.is_file());
+                if let Some(path) = path {
+                    println!("{}", path.display());
+                    self.last_status = 0;
+                } else {
+                    self.last_status = 1;
+                }
+            }
+            "clear" => {
+                if args.len() != 1 {
+                    return Err("clear takes no arguments".into());
+                }
+                tui::clear();
+                self.last_status = 0;
+            }
+            "banner" => {
+                if args.len() > 2 {
+                    return Err("usage: banner [full|compact]".into());
+                }
+                let mut appearance = appearance::Appearance::default();
+                if let Some(style) = args.get(1) {
+                    appearance.banner = style.clone();
+                }
+                appearance.banner();
+                self.last_status = 0;
+            }
+            "commands" => {
+                tui::page(
+                    "helloShell commands",
+                    &[
+                        "Navigation: cd, pwd, auto-cd, cd -".into(),
+                        "Files: ls, cat, mkdir, touch, cp, mv, rm, which".into(),
+                        "Shell: print, export, alias, unalias, history, complete".into(),
+                        "Jobs: command &, jobs, wait [id]".into(),
+                        "Scripts: let, fn, return, if, else, for, glob(), capture, try".into(),
+                        "TUI: clear, banner, commands".into(),
+                    ],
+                );
+                self.last_status = 0;
+            }
+            "tree" => {
+                if args.len() > 2 {
+                    return Err("usage: tree [path]".into());
+                }
+                let root = args.get(1).map(String::as_str).unwrap_or(".");
+                show_tree(std::path::Path::new(root), "", 0)?;
+                self.last_status = 0;
+            }
+            "cat" | "ls" => {
+                self.last_status = process::run(line, &self.vars, &self.aliases)?;
             }
             "history" => {
                 self.history.display();
@@ -334,7 +488,7 @@ impl Shell {
                 }
             }
             "help" => {
-                println!("helloShell {}\nCommands: cd, print, let, export, alias, unalias, run, try, capture, history, complete, jobs, wait, exit\nScripts: if, else, for, fn, return\nUsage: hellosh [script.hsh] | -c 'command' | --check script.hsh | --complete 'prefix' | --check-config\nArguments are never reparsed as shell code.", env!("CARGO_PKG_VERSION"));
+                println!("helloShell {}\nType commands for a grouped command guide. TUI: clear, banner, commands, tree. Files: pwd, ls, cat, mkdir, touch, cp, mv, rm, which. Scripts: let, fn, return, if, else, for, glob(), capture, try. Jobs: &, jobs, wait.\nUsage: hellosh [script.hsh] | -c 'command' | --check script.hsh | --complete 'prefix' | --check-config", env!("CARGO_PKG_VERSION"));
                 self.last_status = 0;
             }
             _ => {
@@ -397,6 +551,33 @@ impl Shell {
         self.vars = saved_vars;
         result.map(|continue_shell| (continue_shell, value))
     }
+}
+
+fn show_tree(path: &std::path::Path, prefix: &str, depth: usize) -> Result<(), String> {
+    if depth > 8 {
+        return Ok(());
+    }
+    let mut entries = fs::read_dir(path)
+        .map_err(|e| format!("tree: {}: {e}", path.display()))?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.file_name());
+    for (index, entry) in entries.iter().take(200).enumerate() {
+        let last = index + 1 == entries.len().min(200);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        println!("{prefix}{}{}", if last { "└── " } else { "├── " }, name);
+        if entry.path().is_dir() {
+            show_tree(
+                &entry.path(),
+                &format!("{prefix}{}", if last { "    " } else { "│   " }),
+                depth + 1,
+            )?;
+        }
+    }
+    if entries.len() > 200 {
+        println!("{prefix}└── … ({} more entries)", entries.len() - 200);
+    }
+    Ok(())
 }
 
 fn expand_home(value: &str) -> std::path::PathBuf {
