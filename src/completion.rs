@@ -85,7 +85,7 @@ pub fn candidates(line: &str) -> Vec<String> {
         || (before == 1
             && matches!(
                 context.completed.first().map(String::as_str),
-                Some("sudo" | "doas" | "pfexec" | "run")
+                Some("sudo" | "doas" | "pfexec" | "run" | "try")
             ));
     let mut found = BTreeSet::new();
     if command_position && !prefix.contains('/') {
@@ -270,6 +270,11 @@ mod tests {
     fn os_command_subcommands_are_suggested() {
         assert!(candidates("systemctl sta").contains(&"status".into()));
         assert!(candidates("sudo zfs sna").contains(&"snapshot".into()));
+    }
+
+    #[test]
+    fn try_prefix_completes_command_names() {
+        assert!(candidates("try pri").contains(&"print".into()));
     }
 
     #[test]

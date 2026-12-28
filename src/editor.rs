@@ -226,14 +226,20 @@ pub fn read_line(prompt: &str, history: &History) -> io::Result<Option<String>> 
                                 && rest == *b"00~"
                             {
                                 match read_paste(&mut stdin)? {
-                                    Some(paste) if !paste.contains(['\n', '\r']) => {
+                                    Some(paste) if !paste.chars().any(char::is_control) => {
                                         line.insert_str(cursor, &paste);
                                         cursor += paste.len();
+                                    }
+                                    Some(paste) if paste.contains(['\n', '\r']) => {
+                                        write!(
+                                            out,
+                                            "\r\nMultiline paste blocked; use a .hsh file.\r\n"
+                                        )?;
                                     }
                                     Some(_) => {
                                         write!(
                                             out,
-                                            "\r\nMultiline paste blocked; use a .hsh file.\r\n"
+                                            "\r\nPaste with control characters blocked.\r\n"
                                         )?;
                                     }
                                     None => {

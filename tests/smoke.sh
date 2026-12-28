@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
 "$binary" --help | grep -q 'Hello my Shell'
-"$binary" --version | grep -q '0.2.1'
+"$binary" --version | grep -q '0.2.2'
 "$binary" --check-config | grep -q 'config OK'
 [ "$("$binary" -c 'print "hello world"')" = 'hello world' ]
 [ "$(HOME="$scratch" "$binary" -c 'print ~/file')" = "$scratch/file" ]
@@ -27,6 +27,14 @@ print $total
 for file in glob("*.hsh") {
     print $file
 }
+if false {
+    print wrong
+}
+
+# A comment may separate the branches.
+else {
+    print else-branch
+}
 fn identity(value) {
     return $value
 }
@@ -41,6 +49,7 @@ printf '%s\n' "$output" | grep -q '^handled$'
 printf '%s\n' "$output" | grep -q '^5$'
 printf '%s\n' "$output" | grep -q '^two file.hsh$'
 printf '%s\n' "$output" | grep -q '^a b | cat$'
+printf '%s\n' "$output" | grep -q '^else-branch$'
 
 printf 'run touch should-not-exist\n' > "$scratch/not-run.hsh"
 "$binary" --check "$scratch/not-run.hsh" >/dev/null

@@ -8,7 +8,7 @@
 sh scripts/install.sh
 ```
 
-The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is the [v0.2.1 reliability milestone](docs/milestone-v0.2.1.md), verified locally on Linux.
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is the [v0.2.2 bugfix milestone](docs/milestone-v0.2.2.md), verified locally on Linux.
 
 For a build without installation:
 
@@ -48,7 +48,7 @@ capture message = printf 'Hello from a command'
 print $message
 ```
 
-Block closing braces must be on their own line. `else {` must follow the closing brace on the next line. Conditions support a nonempty value, `==`, or `!=`. Loops iterate over whitespace-separated values; quoted values stay together. Function arguments are local to each call.
+Block closing braces must be on their own line, or written as `} else {`. Blank and comment lines may separate `}` from `else {`. Conditions support a nonempty value, `==`, or `!=`. Loops iterate over whitespace-separated values; quoted values stay together. Function arguments are local to each call.
 
 Functions can return one string value with `return`. Assign a function result using `let result = function(arg1, arg2)`. A call with no `return` yields an empty string. Arguments remain single values after variable expansion, including spaces and shell operators. `return` outside a function is an error. `hellosh --check script.hsh` validates the script's block syntax without running it; runtime errors require execution to detect.
 
@@ -94,7 +94,7 @@ Interactive history is saved to `~/.local/share/hellosh/history`, or the path in
 
 The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are suggested for Git, ZFS, SMF, systemd, package managers, and network tools. Dynamic OS-specific argument providers are still pending.
 
-The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline paste is blocked so it cannot silently run several commands. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
+The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline and control-character pastes are blocked. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 
 Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, define functions, and define aliases. Full POSIX shell startup syntax is not implemented yet.
 

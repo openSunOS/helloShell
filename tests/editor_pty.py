@@ -31,6 +31,8 @@ def read_until(marker: bytes, count: int = 1, timeout: float = 5.0) -> None:
 read_until(b"\x1b[?2004h")
 os.write(master, b"\x1b[200~print injected\nprint extra\x1b[201~")
 read_until(b"Multiline paste blocked")
+os.write(master, b"\x1b[200~print \x1b[31mdanger\x1b[201~")
+read_until(b"Paste with control characters blocked")
 os.write(master, b"pri\t safe\r")
 read_until(b"safe\r\n")
 read_until(b"\x1b[?2004h", count=2)
@@ -52,6 +54,8 @@ process.wait(timeout=3)
 os.close(master)
 
 assert b"Multiline paste blocked" in output, output
+assert b"Paste with control characters blocked" in output, output
+assert b"\x1b[31m" not in output, output
 assert b"safe\r\n" in output, output
 assert b"injected\r\n" not in output, output
 assert b"extra\r\n" not in output, output

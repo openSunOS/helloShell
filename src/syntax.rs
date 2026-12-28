@@ -138,8 +138,15 @@ fn parse_block(
         if let Some(condition) = line.strip_prefix("if ").and_then(|s| s.strip_suffix('{')) {
             let then_body = parse_block(lines, cursor, true)?;
             let mut else_body = Vec::new();
-            if *cursor < lines.len() && lines[*cursor].1.trim() == "else {" {
-                *cursor += 1;
+            let mut lookahead = *cursor;
+            while lookahead < lines.len()
+                && (lines[lookahead].1.trim().is_empty()
+                    || lines[lookahead].1.trim().starts_with('#'))
+            {
+                lookahead += 1;
+            }
+            if lookahead < lines.len() && lines[lookahead].1.trim() == "else {" {
+                *cursor = lookahead + 1;
                 else_body = parse_block(lines, cursor, true)?;
             }
             statements.push(Statement::If(
@@ -201,7 +208,13 @@ pub fn parse_script(script: &str) -> Result<Vec<Statement>, String> {
     let lines: Vec<_> = script
         .lines()
         .enumerate()
-        .map(|(i, s)| (i + 1, s.to_owned()))
+        .flat_map(|(i, s)| {
+            if s.trim() == "} else {" {
+                vec![(i + 1, "}".into()), (i + 1, "else {".into())]
+            } else {
+                vec![(i + 1, s.to_owned())]
+            }
+        })
         .collect();
     parse_block(&lines, &mut 0, false)
 }
@@ -225,7 +238,7 @@ pub fn call_expression(
     vars: &HashMap<String, String>,
 ) -> Result<Option<(String, Vec<String>)>, String> {
     let expression = expression.trim();
-    if expression.starts_with(['\'', '"']) || !expression.ends_with(')') {
+    if expression.starts_with(['\'', '"']) {
         return Ok(None);
     }
     let Some((name, rest)) = expression.split_once('(') else {
@@ -233,6 +246,9 @@ pub fn call_expression(
     };
     if !valid_name(name.trim()) {
         return Ok(None);
+    }
+    if !expression.ends_with(')') {
+        return Err("missing ) in function call".into());
     }
     let arguments = &rest[..rest.len() - 1];
     if arguments.trim().is_empty() {
@@ -342,6 +358,11 @@ mod tests {
     }
 
     #[test]
+    fn malformed_function_call_is_an_error() {
+        assert!(call_expression("join(a", &HashMap::new()).is_err());
+    }
+
+    #[test]
     fn unquoted_tilde_expands_without_reparsing() {
         let home = env::var("HOME").unwrap();
         assert_eq!(
@@ -352,5 +373,17 @@ mod tests {
             words("print '~/file'", &HashMap::new()).unwrap(),
             ["print", "~/file"]
         );
+    }
+
+    #[test]
+    fn else_can_follow_blank_and_comment_lines() {
+        let script = "if false {\nprint wrong\n}\n\n# explanation\nelse {\nprint right\n}\n";
+        assert!(parse_script(script).is_ok());
+    }
+
+    #[test]
+    fn else_can_share_a_line_with_closing_brace() {
+        let script = "if false {\nprint wrong\n} else {\nprint right\n}\n";
+        assert!(parse_script(script).is_ok());
     }
 }
