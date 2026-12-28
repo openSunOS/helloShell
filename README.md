@@ -88,7 +88,7 @@ color = "auto" # "always" or "never"
 auto_cd = true
 ```
 
-The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. Set `icons = true` to use a chevron status marker. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
+The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. On illumos and Solaris, the OS label is read from `/etc/release` when `/etc/os-release` is unavailable, so distributions such as OpenIndiana and OmniOS show their own name. Git probes have a short timeout. Set `icons = true` to use a chevron status marker. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
 
 ## Built-in commands and TUI
 
@@ -100,7 +100,7 @@ Interactive navigation accepts a directory path by itself, including `..` and `~
 
 Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix.
 
-The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are suggested for Git, ZFS, SMF, systemd, package managers, and network tools. Dynamic OS-specific argument providers are still pending.
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. On illumos and Solaris it includes `pfexec`, ZFS, SMF, networking, IPS `pkg`, and boot environment commands, with common subcommands for `pkg`, `ipadm`, `dladm`, and `beadm`. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are also suggested for Git, systemd, Linux package managers, and network tools. Dynamic OS-specific argument providers are still pending.
 
 The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline and control-character pastes are blocked. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 

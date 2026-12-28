@@ -84,7 +84,7 @@ fn create_item(input: &mut impl Read, out: &mut impl Write, cwd: &Path) -> io::R
             8 | 127 => {
                 name.pop();
             }
-            value if value >= 32 && value < 127 => name.push(value as char),
+            value if (32..127).contains(&value) => name.push(value as char),
             _ => {}
         }
         write!(out, "\r\x1b[2KNew item name: {name}")?;
@@ -131,7 +131,7 @@ fn ask_name(
             8 | 127 => {
                 name.pop();
             }
-            value if value >= 32 && value < 127 => name.push(value as char),
+            value if (32..127).contains(&value) => name.push(value as char),
             _ => {}
         }
         write!(out, "\r\x1b[2K{prompt}: {name}")?;
@@ -284,7 +284,7 @@ pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
                 }
             }
             b'\t' => {}
-            byte if byte >= 32 && byte < 127 => {
+            byte if (32..127).contains(&byte) => {
                 filter.push(byte as char);
                 selected = 0;
             }

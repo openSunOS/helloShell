@@ -238,6 +238,15 @@ fn os_name() -> String {
             }
         }
     }
+    // illumos systems usually identify their distribution in /etc/release
+    // rather than providing Linux's /etc/os-release file.
+    if matches!(env::consts::OS, "illumos" | "solaris") {
+        if let Ok(release) = fs::read_to_string("/etc/release") {
+            if let Some(name) = release.lines().map(str::trim).find(|line| !line.is_empty()) {
+                return name.to_owned();
+            }
+        }
+    }
     env::consts::OS.into()
 }
 
