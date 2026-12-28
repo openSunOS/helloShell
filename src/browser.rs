@@ -68,6 +68,49 @@ fn preview(path: &Path) -> Vec<String> {
         .unwrap_or_else(|_| vec!["Binary file or unreadable preview".into()])
 }
 
+fn create_item(input: &mut impl Read, out: &mut impl Write, cwd: &Path) -> io::Result<()> {
+    let mut name = String::new();
+    write!(out, "\r\nNew item name (Enter cancels): ")?;
+    out.flush()?;
+    loop {
+        let mut byte = [0];
+        input.read_exact(&mut byte)?;
+        match byte[0] {
+            b'\r' | b'\n' => break,
+            3 | 27 => return Ok(()),
+            8 | 127 => {
+                name.pop();
+            }
+            value if value >= 32 && value < 127 => name.push(value as char),
+            _ => {}
+        }
+        write!(out, "\r\x1b[2KNew item name: {name}")?;
+        out.flush()?;
+    }
+    if name.is_empty() {
+        return Ok(());
+    }
+    let path = cwd.join(&name);
+    if path.exists() {
+        write!(out, "\r\nAlready exists: {name}\r\n")?;
+        return Ok(());
+    }
+    write!(out, "\r\n[f]ile or [d]irectory? ")?;
+    out.flush()?;
+    let mut choice = [0];
+    input.read_exact(&mut choice)?;
+    match choice[0] {
+        b'f' | b'F' => {
+            fs::File::create(&path)?;
+        }
+        b'd' | b'D' => {
+            fs::create_dir(&path)?;
+        }
+        _ => return Ok(()),
+    }
+    Ok(())
+}
+
 pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
     let _terminal = Terminal::enter()?;
     let mut cwd = fs::canonicalize(start).unwrap_or_else(|_| start.to_owned());
@@ -163,6 +206,7 @@ pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
                     return Ok(None);
                 }
             }
+            b'n' => create_item(&mut input, &mut out, &cwd)?,
             b'\t' => {}
             byte if byte >= 32 && byte < 127 => {
                 filter.push(byte as char);
