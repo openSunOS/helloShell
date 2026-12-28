@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 mod appearance;
+mod browser;
 mod completion;
 mod editor;
 mod history;
@@ -432,6 +433,20 @@ impl Shell {
                 let root = args.get(1).map(String::as_str).unwrap_or(".");
                 show_tree(std::path::Path::new(root), "", 0)?;
                 self.last_status = 0;
+            }
+            "browse" => {
+                let start = args.get(1).map(String::as_str).unwrap_or(".");
+                match browser::browse(std::path::Path::new(start))
+                    .map_err(|e| format!("browse: {e}"))?
+                {
+                    Some(path) => {
+                        println!("{}", path.display());
+                        self.last_status = 0;
+                    }
+                    None => {
+                        self.last_status = 130;
+                    }
+                }
             }
             "cat" | "ls" => {
                 self.last_status = process::run(line, &self.vars, &self.aliases)?;
