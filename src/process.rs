@@ -162,6 +162,16 @@ pub fn run(line: &str, vars: &HashMap<String, String>) -> Result<i32, String> {
     for (index, stage) in stages.into_iter().enumerate() {
         let mut command = Command::new(&stage.args[0]);
         command.args(&stage.args[1..]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            unsafe {
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    Ok(())
+                });
+            }
+        }
         if let Some(path) = stage.input {
             command.stdin(File::open(&path).map_err(|e| format!("{path}: {e}"))?);
         } else if let Some(stdout) = previous.take() {

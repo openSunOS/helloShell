@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod appearance;
 mod completion;
+mod editor;
 mod history;
 mod process;
 
@@ -465,6 +466,10 @@ fn main() -> ExitCode {
             }
         }
     } else if io::stdin().is_terminal() {
+        #[cfg(unix)]
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+        }
         let appearance = match appearance::Appearance::load() {
             Ok(value) => value,
             Err(error) => {
@@ -476,15 +481,21 @@ fn main() -> ExitCode {
         shell.auto_cd = appearance.auto_cd;
         shell.history = history::History::load();
         load_startup(&mut shell);
-        let stdin = io::stdin();
-        let mut line = String::new();
         let mut duration = Duration::ZERO;
         loop {
-            appearance::print_prompt(&appearance, shell.last_status, duration);
-            line.clear();
-            if stdin.read_line(&mut line).unwrap_or(0) == 0 {
-                break;
-            }
+            let prompt = appearance.prompt(shell.last_status, duration);
+            let line = match editor::read_line(&prompt, &shell.history) {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(_) => {
+                    appearance::print_prompt(&appearance, shell.last_status, duration);
+                    let mut line = String::new();
+                    if io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    line
+                }
+            };
             shell.history.record(&line);
             let start = Instant::now();
             if !run_line(&mut shell, &line, 1) {

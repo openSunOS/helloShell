@@ -62,6 +62,10 @@ impl History {
             println!("{:>5}  {entry}", number + 1);
         }
     }
+
+    pub fn entries(&self) -> &[String] {
+        &self.entries
+    }
 }
 
 #[cfg(test)]

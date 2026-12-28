@@ -5,6 +5,9 @@ edition = "2021"
 description = "Hello my Shell"
 license = "MIT"
 
+[dependencies]
+libc = "0.2.192"
+
 [[bin]]
 name = "hellosh"
 path = "src/main.rs"

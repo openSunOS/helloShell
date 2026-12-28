@@ -48,13 +48,15 @@ The config reader currently supports only these TOML keys and simple values. It 
 
 Interactive navigation accepts a directory path by itself, including `..` and `~/folder`. `cd -` returns to the previous directory. `auto_cd = false` disables direct-path navigation.
 
-Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix. History is currently displayed through the builtin, without arrow-key search.
+Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix.
 
-The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Use `complete git` inside helloShell or `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Tab-key integration and argument-specific providers are still pending.
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Argument-specific providers are still pending.
+
+The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline paste is blocked so it cannot silently run several commands. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 
 Interactive launch then reads `/etc/helloshrc` and `~/.helloshrc`, when present. These files currently use helloShell syntax. They can set variables, export environment values, and define functions. Full POSIX shell startup syntax and aliases are not implemented yet.
 
-This is still an early implementation, not yet a general-purpose login shell. Job control, line editing, Tab-key completion, aliases, full TOML support, and command-specific OS providers remain to be built.
+This is still an early implementation, not yet a general-purpose login shell. Job control, aliases, full TOML support, and command-specific OS providers remain to be built. The editor's redraw currently assumes one display column per character, so wide Unicode characters and wrapped long lines may not align perfectly.
 
 ## Language direction
 
