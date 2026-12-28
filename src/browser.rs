@@ -28,7 +28,7 @@ impl Drop for Terminal {
     }
 }
 
-fn entries(path: &Path, filter: &str) -> io::Result<Vec<PathBuf>> {
+fn entries(path: &Path, filter: &str, hidden: bool) -> io::Result<Vec<PathBuf>> {
     let mut result = fs::read_dir(path)?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
@@ -36,7 +36,10 @@ fn entries(path: &Path, filter: &str) -> io::Result<Vec<PathBuf>> {
             entry
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|name| name.to_lowercase().contains(&filter.to_lowercase()))
+                .is_some_and(|name| {
+                    (hidden || !name.starts_with('.'))
+                        && name.to_lowercase().contains(&filter.to_lowercase())
+                })
         })
         .collect::<Vec<_>>();
     result.sort_by_key(|entry| {
@@ -50,7 +53,7 @@ fn entries(path: &Path, filter: &str) -> io::Result<Vec<PathBuf>> {
 
 fn preview(path: &Path) -> Vec<String> {
     if path.is_dir() {
-        return entries(path, "")
+        return entries(path, "", true)
             .unwrap_or_default()
             .into_iter()
             .take(10)
@@ -111,16 +114,43 @@ fn create_item(input: &mut impl Read, out: &mut impl Write, cwd: &Path) -> io::R
     Ok(())
 }
 
+fn ask_name(
+    input: &mut impl Read,
+    out: &mut impl Write,
+    prompt: &str,
+) -> io::Result<Option<String>> {
+    let mut name = String::new();
+    write!(out, "\r\n{prompt} (Enter cancels): ")?;
+    out.flush()?;
+    loop {
+        let mut byte = [0];
+        input.read_exact(&mut byte)?;
+        match byte[0] {
+            b'\r' | b'\n' => break,
+            3 | 27 => return Ok(None),
+            8 | 127 => {
+                name.pop();
+            }
+            value if value >= 32 && value < 127 => name.push(value as char),
+            _ => {}
+        }
+        write!(out, "\r\x1b[2K{prompt}: {name}")?;
+        out.flush()?;
+    }
+    Ok((!name.is_empty()).then_some(name))
+}
+
 pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
     let _terminal = Terminal::enter()?;
     let mut cwd = fs::canonicalize(start).unwrap_or_else(|_| start.to_owned());
     let mut filter = String::new();
+    let mut hidden = false;
     let mut selected = 0usize;
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut out = io::stdout();
     loop {
-        let items = entries(&cwd, &filter).unwrap_or_default();
+        let items = entries(&cwd, &filter, hidden).unwrap_or_default();
         if selected >= items.len() {
             selected = items.len().saturating_sub(1);
         }
@@ -136,9 +166,10 @@ pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
             .clamp(12, 80);
         write!(
             out,
-            "\x1b[2J\x1b[H\x1b[1;38;5;45m helloShell / BROWSE \x1b[0m\r\n{}\r\nFilter: {}\r\n\r\n",
+            "\x1b[2J\x1b[H\x1b[1;38;5;45m helloShell / BROWSE \x1b[0m\r\n{}\r\nFilter: {}  Hidden: {}\r\n\r\n",
             cwd.display(),
-            filter
+            filter,
+            if hidden { "on" } else { "off" }
         )?;
         let pane = width / 2;
         let rows = height.saturating_sub(8);
@@ -166,7 +197,7 @@ pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
         }
         write!(
             out,
-            "\r\n↑/↓ move  Enter open/select  Backspace parent  type filter  Esc quit  Ctrl+C quit"
+            "\r\n↑/↓ move  Enter open/select  Backspace parent  n create  r rename  d delete  . hidden  ? help  Esc quit"
         )?;
         out.flush()?;
         let mut byte = [0];
@@ -207,6 +238,51 @@ pub fn browse(start: &Path) -> io::Result<Option<PathBuf>> {
                 }
             }
             b'n' => create_item(&mut input, &mut out, &cwd)?,
+            b'.' => {
+                hidden = !hidden;
+                selected = 0;
+            }
+            b'?' => {
+                write!(out, "\r\nBrowse keys: arrows move; Enter opens/selects; Backspace goes up; type filters; n creates; r renames; d deletes after confirmation; . toggles hidden files. Press a key to return.")?;
+                out.flush()?;
+                let mut pause = [0];
+                input.read_exact(&mut pause)?;
+            }
+            b'r' => {
+                if let Some(item) = items.get(selected) {
+                    if let Some(name) = ask_name(&mut input, &mut out, "Rename to")? {
+                        let destination = cwd.join(name);
+                        if destination.exists() {
+                            write!(out, "\r\nAlready exists. Press a key.")?;
+                            out.flush()?;
+                            let mut pause = [0];
+                            input.read_exact(&mut pause)?;
+                        } else {
+                            fs::rename(item, destination)?;
+                        }
+                    }
+                }
+            }
+            b'd' => {
+                if let Some(item) = items.get(selected) {
+                    write!(
+                        out,
+                        "\r\nDelete {}? [y/N] ",
+                        item.file_name().unwrap_or_default().to_string_lossy()
+                    )?;
+                    out.flush()?;
+                    let mut answer = [0];
+                    input.read_exact(&mut answer)?;
+                    if answer[0] == b'y' || answer[0] == b'Y' {
+                        if item.is_dir() {
+                            fs::remove_dir(item)?;
+                        } else {
+                            fs::remove_file(item)?;
+                        }
+                        selected = selected.saturating_sub(1);
+                    }
+                }
+            }
             b'\t' => {}
             byte if byte >= 32 && byte < 127 => {
                 filter.push(byte as char);

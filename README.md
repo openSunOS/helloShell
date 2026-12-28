@@ -8,7 +8,7 @@
 sh scripts/install.sh
 ```
 
-The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is v0.2.2; newer prompt and TUI work is on `main` and is not part of that release.
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current `main` branch is the v0.3.0 TUI milestone; the latest published tag is v0.2.2.
 
 For a build without installation:
 
@@ -94,7 +94,7 @@ The config is parsed as standard TOML with Serde. Unknown keys and invalid setti
 
 `commands` displays the command groups. In addition to normal external programs, helloShell provides `cd`, `pwd`, `print`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `which`, `clear`, `tree`, and `find`. Recursive deletion requires `rm -r`. `find pattern [path]` searches names case-insensitively, up to 16 levels and 5,000 matches.
 
-`browse [path]` opens a two-pane terminal file browser. Type to filter, use Up/Down to select, Enter to open a directory or print a chosen file path, Backspace to go to the parent, and Esc to quit. Press `n` to create an item; enter its name and choose file or directory. It refuses to overwrite existing paths. The file preview shows up to ten text lines or ten directory entries.
+`browse [path]` opens a two-pane terminal file browser. Type to filter, use Up/Down to select, Enter to open a directory or print a chosen file path, Backspace to go to the parent, and Esc to quit. Press `n` to create an item; enter its name and choose file or directory. Press `r` to rename, `d` to delete after a `y` confirmation, `.` to show or hide dotfiles, and `?` for the key guide. The browser refuses to overwrite existing paths. The file preview shows up to ten text lines or ten directory entries. Folder deletion inside the browser only removes empty folders.
 
 Interactive navigation accepts a directory path by itself, including `..` and `~/folder`. `cd -` returns to the previous directory. `auto_cd = false` disables direct-path navigation.
 
