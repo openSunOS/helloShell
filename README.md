@@ -8,7 +8,7 @@
 sh scripts/install.sh
 ```
 
-The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is the [v0.2.2 bugfix milestone](docs/milestone-v0.2.2.md), verified locally on Linux.
+The installer builds a release binary in `~/.local/bin` and creates `hsh` as a symlink to `hellosh`. Pass another install prefix as its first argument if needed. Add the prefix's `bin` directory to your `PATH`. The current release is v0.2.2; newer prompt and TUI work is on `main` and is not part of that release.
 
 For a build without installation:
 
@@ -70,6 +70,8 @@ unalias ll
 
 ## Interactive appearance
 
+The current `main` branch prompt uses helloShell's ribbon design: a small diamond identity mark, connected color blocks, branch and command status badges, and a curved two-line input marker. It keeps the Starship-like useful context while using helloShell-specific labels and layout. Nerd Font glyphs are currently shown in the ribbon even when the input marker is ASCII.
+
 On interactive launch, helloShell reads `~/.config/hellosh/config.toml`. This first version accepts the settings below. `hellosh --check-config` reports errors.
 
 ```toml
@@ -86,7 +88,13 @@ color = "auto" # "always" or "never"
 auto_cd = true
 ```
 
-The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. ASCII is the default; set `icons = true` to use `❯`. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
+The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. Git probes have a short timeout. Set `icons = true` to use a chevron status marker. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
+
+## Built-in commands and TUI
+
+`commands` displays the command groups. In addition to normal external programs, helloShell provides `cd`, `pwd`, `print`, `mkdir`, `touch`, `cp`, `mv`, `rm`, `which`, `clear`, `tree`, and `find`. Recursive deletion requires `rm -r`. `find pattern [path]` searches names case-insensitively, up to 16 levels and 5,000 matches.
+
+`browse [path]` opens a two-pane terminal file browser. Type to filter, use Up/Down to select, Enter to open a directory or print a chosen file path, Backspace to go to the parent, and Esc to quit. Press `n` to create an item; enter its name and choose file or directory. It refuses to overwrite existing paths. The file preview shows up to ten text lines or ten directory entries.
 
 Interactive navigation accepts a directory path by itself, including `..` and `~/folder`. `cd -` returns to the previous directory. `auto_cd = false` disables direct-path navigation.
 
