@@ -227,6 +227,7 @@ fn hostname() -> String {
                 .ok()
                 .map(|s| s.trim().into())
         })
+        .or_else(|| system_identity().map(|(_, _, hostname)| hostname))
         .unwrap_or_else(|| "host".into())
 }
 
@@ -247,7 +248,34 @@ fn os_name() -> String {
             }
         }
     }
-    env::consts::OS.into()
+    system_identity()
+        .map(|(system, release, _)| format!("{system} {release}"))
+        .unwrap_or_else(|| env::consts::OS.into())
+}
+
+fn system_identity() -> Option<(String, String, String)> {
+    #[cfg(unix)]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::utsname>::zeroed();
+        if unsafe { libc::uname(info.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        let read = |value: &[libc::c_char]| unsafe {
+            std::ffi::CStr::from_ptr(value.as_ptr())
+                .to_string_lossy()
+                .into_owned()
+        };
+        Some((
+            read(&info.sysname),
+            read(&info.release),
+            read(&info.nodename),
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 fn timed_git(cwd: &Path, args: &[&str]) -> Option<String> {

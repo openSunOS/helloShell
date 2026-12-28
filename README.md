@@ -88,7 +88,7 @@ color = "auto" # "always" or "never"
 auto_cd = true
 ```
 
-The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. On illumos and Solaris, the OS label is read from `/etc/release` when `/etc/os-release` is unavailable, so distributions such as OpenIndiana and OmniOS show their own name. Git probes have a short timeout. Set `icons = true` to use a chevron status marker. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
+The config is parsed as standard TOML with Serde. Unknown keys and invalid settings are reported by `hellosh --check-config`. The prompt displays OS/kernel release, user and host, working directory, Git branch and `+` (staged), `*` (modified), or `?` (untracked), last exit status, and durations over two seconds. On illumos and Solaris, the OS label is read from `/etc/release` when `/etc/os-release` is unavailable, so distributions such as OpenIndiana and OmniOS show their own name. Hostname falls back to `uname` if environment and hostname files are unavailable. Git probes have a short timeout. Set `icons = true` to use a chevron status marker. `theme = "minimal"` shortens the prompt to the path and status. `color = "auto"` respects terminals and `NO_COLOR`.
 
 ## Built-in commands and TUI
 
@@ -100,7 +100,7 @@ Interactive navigation accepts a directory path by itself, including `..` and `~
 
 Interactive history is saved to `~/.local/share/hellosh/history`, or the path in `HISTFILE`. `history` lists entries. Commands beginning with a space and consecutive duplicates are skipped; new history files are created with owner-only permissions on Unix.
 
-The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. On illumos and Solaris it includes `pfexec`, ZFS, SMF, networking, IPS `pkg`, and boot environment commands, with common subcommands for `pkg`, `ipadm`, `dladm`, and `beadm`. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Privilege wrappers such as `sudo`, `doas`, and `pfexec` receive command-name suggestions. Common subcommands are also suggested for Git, systemd, Linux package managers, and network tools. Dynamic OS-specific argument providers are still pending.
+The completion engine suggests executable names from `PATH`, built-ins, paths, and OS-specific commands. Press Tab while typing, use `complete git` inside helloShell, or run `hellosh --complete 'git'` from another program. On illumos and Solaris it includes `pfexec`, ZFS, SMF, networking, IPS `pkg`, and boot environment commands, with common subcommands for `pkg`, `ipadm`, `dladm`, and `beadm`. FreeBSD suggestions include `doas`, `pkg`, service and jail tools, PF, and ZFS; OpenBSD includes `doas`, package tools, `rcctl`, and PF; NetBSD includes `doas`, `pkgin`, service tools, and NPF. Linux suggestions cover `sudo`, systemd, networking, and common package managers including apt, pacman, DNF, APK, XBPS, emerge, Flatpak, Snap, and Nix. Filenames with spaces are escaped so they remain one argument. Control characters and non-UTF-8 names are omitted from text completion. Dynamic service and package-name completion is still pending.
 
 The built-in line editor supports Left/Right, Home/End, Up/Down history, Backspace, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-C, and Ctrl-D. It restores the terminal before launching commands. Terminals with bracketed paste support can paste one line; multiline and control-character pastes are blocked. The editor uses POSIX termios through `libc` and falls back to plain input if raw mode is unavailable.
 
@@ -110,7 +110,7 @@ This is still an early implementation, not yet a general-purpose login shell. Fu
 
 ## Build checks
 
-CI runs formatting, Clippy, tests, and the pseudo-terminal editor test on Linux. It also runs `cargo check` for FreeBSD, NetBSD, and illumos targets. These checks establish that Rust code type-checks for those targets; native runtime testing and linking are still needed. The installed Rust toolchain does not list an OpenBSD target, so OpenBSD is not in this cross-check matrix.
+CI runs formatting, Clippy, tests, and the pseudo-terminal editor test on Linux. It also runs `cargo check` for FreeBSD, NetBSD, and illumos targets. OpenBSD-specific completion support is included, but the installed Rust toolchain does not provide an OpenBSD target, so that platform is not in the cross-check matrix. Cross-checks establish that Rust code type-checks for those targets; native runtime testing and linking still need to be done on each OS.
 
 ## Language direction
 
