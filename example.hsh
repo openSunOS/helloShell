@@ -7,4 +7,8 @@ if $project == helloShell {
 for item in parser prompt scripts {
     print "Next: $item"
 }
+fn greet(name) {
+    print "Hello, $name"
+}
+greet "my shell"
 run cargo --version

@@ -1,20 +1,27 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::{self, IsTerminal, Write};
-use std::process::{Command, ExitCode};
+use std::io::{self, IsTerminal};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+mod appearance;
+mod process;
 
 #[derive(Default)]
 struct Shell {
     vars: HashMap<String, String>,
+    functions: HashMap<String, (Vec<String>, Vec<Statement>)>,
+    call_depth: usize,
     last_status: i32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Statement {
     Command(usize, String),
     If(usize, String, Vec<Statement>, Vec<Statement>),
     For(usize, String, String, Vec<Statement>),
+    Function(String, Vec<String>, Vec<Statement>),
 }
 
 fn parse_block(
@@ -65,6 +72,27 @@ fn parse_block(
                 values.trim().into(),
                 body,
             ));
+        } else if let Some(header) = line.strip_prefix("fn ").and_then(|s| s.strip_suffix('{')) {
+            let (name, params) = header
+                .trim()
+                .split_once('(')
+                .ok_or_else(|| format!("line {number}: expected: fn name(args) {{"))?;
+            let params = params
+                .trim()
+                .strip_suffix(')')
+                .ok_or_else(|| format!("line {number}: missing )"))?;
+            if !valid_name(name.trim()) {
+                return Err(format!("line {number}: invalid function name"));
+            }
+            let mut names = Vec::new();
+            for part in params.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if !valid_name(part) || names.contains(&part.to_string()) {
+                    return Err(format!("line {number}: invalid or duplicate parameter"));
+                }
+                names.push(part.to_owned());
+            }
+            let body = parse_block(lines, cursor, true)?;
+            statements.push(Statement::Function(name.trim().into(), names, body));
         } else if line == "else {" {
             return Err(format!("line {number}: else without if"));
         } else {
@@ -213,6 +241,10 @@ impl Shell {
                         }
                     }
                 }
+                Statement::Function(name, params, body) => {
+                    self.functions
+                        .insert(name.clone(), (params.clone(), body.clone()));
+                }
             }
         }
         Ok(true)
@@ -224,7 +256,11 @@ impl Shell {
             return Ok(true);
         }
         let line = line.strip_prefix("run ").unwrap_or(line);
-        if let Some(rest) = line.strip_prefix("let ") {
+        if let Some(rest) = line
+            .strip_prefix("let ")
+            .or_else(|| line.strip_prefix("export "))
+        {
+            let export = line.starts_with("export ");
             let (name, value) = rest.split_once('=').ok_or("expected: let name = value")?;
             let name = name.trim();
             if !valid_name(name) {
@@ -235,12 +271,40 @@ impl Shell {
                 return Err("variable value must be one quoted or unquoted word".into());
             }
             self.vars.insert(name.to_owned(), values[0].clone());
+            if export {
+                env::set_var(name, &values[0]);
+            }
             self.last_status = 0;
             return Ok(true);
         }
         let args = words(line, &self.vars)?;
         if args.is_empty() {
             return Ok(true);
+        }
+        if let Some((params, body)) = self.functions.get(&args[0]).cloned() {
+            if process::has_operator(line, &self.vars)? {
+                return Err("function calls cannot use pipes or redirection yet".into());
+            }
+            if args.len() - 1 != params.len() {
+                return Err(format!("{} expects {} arguments", args[0], params.len()));
+            }
+            if self.call_depth >= 32 {
+                return Err("function call limit reached".into());
+            }
+            let saved = self.vars.clone();
+            for (name, value) in params.iter().zip(args.iter().skip(1)) {
+                self.vars.insert(name.clone(), value.clone());
+            }
+            self.call_depth += 1;
+            let result = self.run_statements(&body);
+            self.call_depth -= 1;
+            self.vars = saved;
+            return result;
+        }
+        if matches!(args[0].as_str(), "exit" | "cd" | "print" | "help")
+            && process::has_operator(line, &self.vars)?
+        {
+            return Err("pipes and redirection currently require external commands".into());
         }
         match args[0].as_str() {
             "exit" => return Ok(false),
@@ -261,15 +325,11 @@ impl Shell {
                 self.last_status = 0;
             }
             "help" => {
-                println!("helloShell 0.1\nCommands: cd, print, let, run, exit\nUsage: hellosh [script.hsh] | -c 'command'\nArguments are never reparsed as shell code.");
+                println!("helloShell 0.1\nCommands: cd, print, let, export, run, exit\nScripts: if, else, for, fn\nUsage: hellosh [script.hsh] | -c 'command' | --check-config\nArguments are never reparsed as shell code.");
                 self.last_status = 0;
             }
             _ => {
-                let status = Command::new(&args[0])
-                    .args(&args[1..])
-                    .status()
-                    .map_err(|e| format!("{}: {e}", args[0]))?;
-                self.last_status = status.code().unwrap_or(128);
+                self.last_status = process::run(line, &self.vars)?;
             }
         }
         Ok(true)
@@ -303,9 +363,33 @@ fn run_script(shell: &mut Shell, script: &str) {
     }
 }
 
+fn load_startup(shell: &mut Shell) {
+    let mut paths = vec![std::path::PathBuf::from("/etc/helloshrc")];
+    if let Some(home) = env::var_os("HOME") {
+        paths.push(std::path::PathBuf::from(home).join(".helloshrc"));
+    }
+    for path in paths {
+        if let Ok(script) = fs::read_to_string(&path) {
+            run_script(shell, &script);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut shell = Shell::default();
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--check-config") {
+        return match appearance::Appearance::load() {
+            Ok(_) => {
+                println!("helloShell config OK");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("hellosh: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.get(1).map(String::as_str) == Some("--version") {
         println!("hellosh {}", env!("CARGO_PKG_VERSION"));
     } else if args.get(1).map(String::as_str) == Some("-c") {
@@ -324,26 +408,29 @@ fn main() -> ExitCode {
             }
         }
     } else if io::stdin().is_terminal() {
-        println!(
-            "helloShell {} · {}",
-            env!("CARGO_PKG_VERSION"),
-            env::consts::OS
-        );
+        let appearance = match appearance::Appearance::load() {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("hellosh: {error}");
+                appearance::Appearance::default()
+            }
+        };
+        appearance.banner();
+        load_startup(&mut shell);
         let stdin = io::stdin();
         let mut line = String::new();
+        let mut duration = Duration::ZERO;
         loop {
-            let cwd = env::current_dir().unwrap_or_default();
-            print!("{} ❯ ", cwd.display());
-            if io::stdout().flush().is_err() {
-                break;
-            }
+            appearance::print_prompt(&appearance, shell.last_status, duration);
             line.clear();
             if stdin.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
+            let start = Instant::now();
             if !run_line(&mut shell, &line, 1) {
                 break;
             }
+            duration = start.elapsed();
         }
     } else {
         use std::io::Read;
@@ -416,6 +503,17 @@ mod tests {
         assert!(shell
             .run_statements(&parse_script(script).unwrap())
             .is_err());
+        assert!(!shell.vars.contains_key("result"));
+    }
+
+    #[test]
+    fn function_arguments_are_scoped_and_not_reparsed() {
+        let script = "fn save(value) {\nlet result = $value\n}\nsave 'hello | cat'\n";
+        let mut shell = Shell::default();
+        shell
+            .run_statements(&parse_script(script).unwrap())
+            .unwrap();
+        assert!(!shell.vars.contains_key("value"));
         assert!(!shell.vars.contains_key("result"));
     }
 }

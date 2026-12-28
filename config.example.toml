@@ -1,0 +1,6 @@
+[banner]
+style = "compact"
+
+[prompt]
+icons = false
+git = true
